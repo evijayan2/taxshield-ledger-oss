@@ -1,5 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
-import { validateSession, AuthenticatedUserSession } from './session.js';
+import { validateSession, revokeSession, AuthenticatedUserSession } from './session.js';
+import { runWithTenant } from '../tenantScope.js';
 
 export const SESSION_COOKIE_NAME = 'taxshield_session';
 
@@ -53,11 +54,24 @@ export async function requireAuth(req: AuthenticatedRequest, res: Response, next
       return;
     }
 
+    if (!authSession.membership || authSession.membership.status !== 'ACTIVE') {
+      if (authSession.membership?.status === 'DEACTIVATED') {
+        await revokeSession(token).catch(() => {});
+      }
+      res.status(403).json({
+        success: false,
+        error: 'Your company membership is not active.',
+        code: 'MEMBERSHIP_INACTIVE',
+      });
+      return;
+    }
+
     req.user = authSession.user;
     req.sessionInfo = authSession.session;
     req.membership = authSession.membership;
 
-    next();
+    // Bind the request to its company so Prisma queries are tenant-scoped automatically.
+    runWithTenant(authSession.membership.companyId, () => next());
   } catch (err: any) {
     console.error('Session authentication error:', err);
     res.status(500).json({

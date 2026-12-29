@@ -321,7 +321,7 @@ export function createServerApp(): express.Express {
   // Load All Ledger Data from Postgres (strict tenant & role scoping)
   app.get('/api/data', requireAuth, async (req: AuthenticatedRequest, res) => {
     const companyId = req.membership?.companyId;
-    if (!companyId || req.membership?.status === 'INVITED') {
+    if (!companyId || req.membership?.status !== 'ACTIVE') {
       return res.status(403).json({
         source: 'error',
         error: 'Active company membership is required to access ledger data.',

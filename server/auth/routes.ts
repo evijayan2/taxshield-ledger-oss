@@ -550,7 +550,7 @@ authRouter.post('/login', loginLimiter, async (req: Request, res: Response) => {
       include: {
         credential: true,
         memberships: {
-          where: { status: { in: ['ACTIVE', 'DEACTIVATED'] } },
+          where: { status: 'ACTIVE' },
           take: 1,
         },
       },
@@ -575,10 +575,19 @@ authRouter.post('/login', loginLimiter, async (req: Request, res: Response) => {
       return;
     }
 
+    const activeMembership = user.memberships[0] || null;
+    if (!activeMembership) {
+      res.status(403).json({
+        success: false,
+        error: 'Your company membership is not active. Contact your company administrator.',
+        code: 'MEMBERSHIP_INACTIVE',
+      });
+      return;
+    }
+
     const { opaqueToken, expiresAt } = await createSession(user.id);
     setSessionCookie(res, opaqueToken, expiresAt);
 
-    const activeMembership = user.memberships[0] || null;
     res.json({
       success: true,
       user: {

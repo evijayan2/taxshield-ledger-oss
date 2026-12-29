@@ -73,6 +73,26 @@ function clonePinnedInto(targetDir, repoUrl, commit, runCommand, fileExists, use
 }
 
 /**
+ * Links the project's node_modules into shared-core when shared-core has none.
+ * Shared-core files are loaded directly, so Node must resolve their packages.
+ * @param {string} rootDir
+ * @param {string} location
+ * @param {(p: string) => boolean} fileExists
+ * @param {(target: string, p: string, type?: string) => void} symlinkSync
+ */
+function linkSharedCoreNodeModules(rootDir, location, fileExists, symlinkSync) {
+  try {
+    const sourceNodeModules = path.join(rootDir, 'node_modules');
+    const targetNodeModules = path.join(location, 'node_modules');
+    if (fileExists(sourceNodeModules) && !fileExists(targetNodeModules)) {
+      symlinkSync(sourceNodeModules, targetNodeModules, 'junction');
+    }
+  } catch {
+    // Best-effort symlink fallback
+  }
+}
+
+/**
  * Resolves or pins the shared-core repository location for build environments.
  * @param {object} [options]
  * @param {string} [options.rootDir]
@@ -98,9 +118,11 @@ function ensureSharedCore(options = {}) {
   const symlinkSync = options.symlinkSync || ((target, p, type) => fs.symlinkSync(target, p, type));
 
   if (fileExists(path.join(parentSharedCore, 'src/index.ts'))) {
+    linkSharedCoreNodeModules(rootDir, parentSharedCore, fileExists, symlinkSync);
     return { status: 'found', location: parentSharedCore, source: 'parent' };
   }
   if (fileExists(path.join(localSharedCore, 'src/index.ts'))) {
+    linkSharedCoreNodeModules(rootDir, localSharedCore, fileExists, symlinkSync);
     return { status: 'found', location: localSharedCore, source: 'local' };
   }
 
@@ -112,15 +134,7 @@ function ensureSharedCore(options = {}) {
     throw new Error(`Unable to clone shared-core from ${repoUrl} at commit ${commit}`);
   }
 
-  try {
-    const sourceNodeModules = path.join(rootDir, 'node_modules');
-    const targetNodeModules = path.join(clonedTo, 'node_modules');
-    if (fileExists(sourceNodeModules) && !fileExists(targetNodeModules)) {
-      symlinkSync(sourceNodeModules, targetNodeModules, 'junction');
-    }
-  } catch {
-    // Best-effort symlink fallback
-  }
+  linkSharedCoreNodeModules(rootDir, clonedTo, fileExists, symlinkSync);
 
   return {
     status: 'cloned',

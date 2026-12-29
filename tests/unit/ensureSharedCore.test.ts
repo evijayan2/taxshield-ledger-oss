@@ -156,6 +156,35 @@ describe('ensureSharedCore pinned revision', () => {
     );
   });
 
+  it('links node_modules into shared-core when it already exists (post-install run)', () => {
+    const rootPath = path.resolve('/mock/workspace/taxshield-ledger-oss');
+    const parentPath = path.resolve('/mock/workspace/shared-core');
+    const localPath = path.resolve('/mock/workspace/taxshield-ledger-oss/shared-core');
+    const mockFileExists = vi.fn((filePath: string) => {
+      if (filePath === path.join(parentPath, 'src/index.ts')) return true;
+      if (filePath === path.join(rootPath, 'node_modules')) return true;
+      return false;
+    });
+    const mockSymlinkSync = vi.fn();
+
+    const result = ensureSharedCore({
+      rootDir: rootPath,
+      parentSharedCore: parentPath,
+      localSharedCore: localPath,
+      env: {},
+      fileExists: mockFileExists,
+      runCommand: vi.fn(),
+      symlinkSync: mockSymlinkSync,
+    });
+
+    expect(result.status).toBe('found');
+    expect(mockSymlinkSync).toHaveBeenCalledWith(
+      path.join(rootPath, 'node_modules'),
+      path.join(parentPath, 'node_modules'),
+      'junction'
+    );
+  });
+
   it('clones and checks out the exact pinned commit from a real git repository', () => {
     const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'shared-core-pin-'));
     try {

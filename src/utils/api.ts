@@ -11,11 +11,29 @@ export interface PostgresStatus {
   help?: string;
   error?: string;
   isLocal?: boolean;
+  /** The status endpoint rejected the session (HTTP 401). This is not a database outage. */
+  sessionExpired?: boolean;
+}
+
+export const SESSION_EXPIRED_MESSAGE =
+  'Your session has expired. Sign in again to check the database status.';
+
+/** A database is offline only when the status endpoint answered and reported no connection. */
+export function isDatabaseOffline(status: PostgresStatus | null): boolean {
+  return Boolean(status && !status.connected && !status.sessionExpired);
 }
 
 export async function getPostgresStatus(): Promise<PostgresStatus> {
   try {
     const res = await fetch('/api/postgres/status');
+    if (res.status === 401) {
+      return {
+        configured: false,
+        connected: false,
+        sessionExpired: true,
+        message: SESSION_EXPIRED_MESSAGE,
+      };
+    }
     if (!res.ok) {
       return {
         configured: false,

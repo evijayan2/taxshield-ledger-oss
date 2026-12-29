@@ -5,6 +5,7 @@ export {
   type MercuryRecipientResult,
   type MercuryPaymentInput,
   type MercuryPaymentResult,
+  deriveMercuryIdempotencyKey,
   getMercuryBaseUrl,
   fetchMercuryAccounts,
   createMercuryRecipient,

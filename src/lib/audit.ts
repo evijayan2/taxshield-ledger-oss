@@ -1,5 +1,8 @@
+import { sanitizeAuditPayload } from 'taxshield-ledger-core';
 import { prisma } from './prisma';
 import { logInfo, logError } from './logger';
+
+export { sanitizeAuditPayload };
 
 export interface AuditParams {
   companyId: string;
@@ -17,8 +20,10 @@ export interface AuditParams {
  */
 export async function recordAuditLog(params: AuditParams): Promise<void> {
   try {
-    const previousStateJson = params.previousState ? JSON.parse(JSON.stringify(params.previousState)) : null;
-    const newStateJson = params.newState ? JSON.parse(JSON.stringify(params.newState)) : null;
+    const cleanedPrev = params.previousState ? sanitizeAuditPayload(params.previousState) : null;
+    const cleanedNew = params.newState ? sanitizeAuditPayload(params.newState) : null;
+    const previousStateJson = cleanedPrev ? JSON.parse(JSON.stringify(cleanedPrev)) : null;
+    const newStateJson = cleanedNew ? JSON.parse(JSON.stringify(cleanedNew)) : null;
 
     await prisma.auditLogEntry.create({
       data: {
@@ -39,7 +44,12 @@ export async function recordAuditLog(params: AuditParams): Promise<void> {
       action: params.action,
     });
   } catch (error) {
-    logError('Failed to write audit log entry', error, { params });
+    logError('Failed to write audit log entry', error, {
+      entityType: params.entityType,
+      entityId: params.entityId,
+      action: params.action,
+      companyId: params.companyId,
+    });
     // In production audit trail is critical, rethrow to prevent un-audited state mutation
     throw new Error(`Audit log entry failed for ${params.entityType}:${params.entityId}: ${error instanceof Error ? error.message : String(error)}`);
   }

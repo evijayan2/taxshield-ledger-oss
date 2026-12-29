@@ -487,9 +487,8 @@ export function ExpenseTrackerView({ expenses, activeTaxYear = 2026, onAddExpens
       {/* Add Expense Slide-Over Drawer */}
       {showAddModal && (
         <div className="fixed inset-0 z-50 overflow-hidden">
-          <div
-            className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm transition-opacity animate-in fade-in duration-300"
-            onClick={() => setShowAddModal(false)}
+          <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm transition-opacity animate-in fade-in duration-300"
+            onClick={() => setShowAddModal(false)} aria-hidden="true"
           />
           <div className="fixed inset-y-0 right-0 max-w-lg w-full flex">
             <div className="w-full glass-panel bg-white/95 dark:bg-slate-900/95 border-l border-slate-200 dark:border-slate-800 shadow-2xl overflow-y-auto flex flex-col h-full animate-in slide-in-from-right duration-300 p-6 space-y-5">
@@ -654,9 +653,8 @@ export function ExpenseTrackerView({ expenses, activeTaxYear = 2026, onAddExpens
       {/* Receipt Image Modal */}
       {selectedReceiptUrl && (
         <div className="fixed inset-0 z-50 overflow-hidden">
-          <div
-            className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm transition-opacity animate-in fade-in duration-300"
-            onClick={() => setSelectedReceiptUrl(null)}
+          <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm transition-opacity animate-in fade-in duration-300"
+            onClick={() => setSelectedReceiptUrl(null)} aria-hidden="true"
           />
           <div className="fixed inset-y-0 right-0 max-w-xl w-full flex">
             <div className="w-full bg-white dark:bg-slate-900 border-l border-slate-200 dark:border-slate-800 shadow-2xl overflow-y-auto flex flex-col h-full animate-in slide-in-from-right duration-300 p-6 space-y-4">

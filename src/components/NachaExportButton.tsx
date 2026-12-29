@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
 import { Download, AlertCircle, CheckCircle2, X } from 'lucide-react';
-import confetti from 'canvas-confetti';
 import { generatePayrollNachaBatch } from 'taxshield-ledger-core';
 import { Organization, Employee, PayStub } from '../types';
 
@@ -70,7 +69,6 @@ export function NachaExportButton({
         onUpdateStubDisbursement(item.payStubId, item.achTraceRef);
       });
 
-      confetti({ particleCount: 50, spread: 70 });
       setSuccess(`Generated 94-char NACHA PPD file for ${result.entryCount} direct deposit transfers!`);
       setError(null);
     } catch (err: any) {

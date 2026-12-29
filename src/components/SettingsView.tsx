@@ -18,7 +18,6 @@ import {
   ArrowRight,
   X
 } from 'lucide-react';
-import confetti from 'canvas-confetti';
 import { Organization, Employee } from '../types';
 import { AllAppData, isCompanyConfigured } from '../utils/storage';
 import { SUPPORTED_STATES, getSupportedStateByCode } from '../utils/supportedStates';
@@ -92,7 +91,7 @@ export function SettingsView({
   };
 
   const handleTestMercuryConnection = async () => {
-    if (!orgForm.mercuryApiKey) {
+    if (!orgForm.mercuryApiKey && !orgForm.mercuryApiKeyConfigured) {
       setMercuryTestResult({ success: false, message: 'Please enter a Mercury API key first.' });
       return;
     }
@@ -103,7 +102,7 @@ export function SettingsView({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          apiKey: orgForm.mercuryApiKey,
+          ...(orgForm.mercuryApiKey ? { apiKey: orgForm.mercuryApiKey } : {}),
           environment: orgForm.mercuryEnvironment || 'SANDBOX',
         }),
       });
@@ -136,7 +135,6 @@ export function SettingsView({
     onSaveOrg(orgForm);
     setSavedSuccess(true);
     setIsEditing(false);
-    confetti({ particleCount: 35, spread: 60 });
     setTimeout(() => setSavedSuccess(false), 2500);
   };
 
@@ -540,21 +538,25 @@ export function SettingsView({
                     />
                   </div>
                   <div>
-                    <label className="block text-slate-600 dark:text-slate-400 mb-1 font-medium">Routing Number</label>
+                    <label htmlFor="settings-routing-number" className="block text-slate-600 dark:text-slate-400 mb-1 font-medium">Routing Number</label>
                     <input
-                      type="text"
-                      placeholder="9-digit ACH Routing"
-                      value={orgForm.routingNumber || ''}
+                      id="settings-routing-number"
+                      type="password"
+                      autoComplete="off"
+                      placeholder={orgForm.routingNumber ? '••••••••• (On file — enter to replace)' : '9-digit ACH Routing'}
+                      value={orgForm.routingNumber && orgForm.routingNumber.includes('•') ? '' : (orgForm.routingNumber || '')}
                       onChange={(e) => setOrgForm({ ...orgForm, routingNumber: e.target.value })}
                       className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-slate-900 dark:text-white font-mono focus:outline-none focus:border-emerald-500"
                     />
                   </div>
                   <div>
-                    <label className="block text-slate-600 dark:text-slate-400 mb-1 font-medium">Account Number</label>
+                    <label htmlFor="settings-account-number" className="block text-slate-600 dark:text-slate-400 mb-1 font-medium">Account Number</label>
                     <input
-                      type="text"
-                      placeholder="Account Number"
-                      value={orgForm.accountNumber || ''}
+                      id="settings-account-number"
+                      type="password"
+                      autoComplete="off"
+                      placeholder={orgForm.accountNumber ? '•••••••• (On file — enter to replace)' : 'Account Number'}
+                      value={orgForm.accountNumber && orgForm.accountNumber.includes('•') ? '' : (orgForm.accountNumber || '')}
                       onChange={(e) => setOrgForm({ ...orgForm, accountNumber: e.target.value })}
                       className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-slate-900 dark:text-white font-mono focus:outline-none focus:border-emerald-500"
                     />
@@ -566,7 +568,7 @@ export function SettingsView({
                     <label className="block text-slate-600 dark:text-slate-400 mb-1 font-medium">Mercury API Secret Key</label>
                     <input
                       type="password"
-                      placeholder="secret-token:api-sandbox:... (or enter 'test' for Sandbox demo)"
+                      placeholder={orgForm.mercuryApiKeyConfigured ? '•••••••• (Encrypted key on file — enter to replace)' : "secret-token:api-sandbox:... (or enter 'test' for Sandbox demo)"}
                       value={orgForm.mercuryApiKey || ''}
                       onChange={(e) => setOrgForm({ ...orgForm, mercuryApiKey: e.target.value })}
                       className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-slate-900 dark:text-white font-mono focus:outline-none focus:border-emerald-500"

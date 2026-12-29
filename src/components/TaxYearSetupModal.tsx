@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { SlideOverDrawer } from './SlideOverDrawer';
 import { Calendar, ShieldCheck, Landmark, Sparkles, X, AlertCircle, Lock } from 'lucide-react';
 import { TaxYear } from '../types';
 import { isFutureYear } from '../utils/taxEngine';
@@ -42,17 +43,13 @@ export const TaxYearSetupModal: React.FC<TaxYearSetupModalProps> = ({
   const isAlreadyCreated = existingYears.some(ty => ty.year === selectedYear);
 
   return (
-    <div className="fixed inset-0 z-50 overflow-hidden">
-      {/* Dark backdrop blur */}
-      <div 
-        className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm transition-opacity animate-in fade-in duration-300"
-        onClick={onClose}
-      />
-
-      {/* Slide-over Drawer Panel */}
-      <div className="fixed inset-y-0 right-0 max-w-xl w-full flex">
-        <div className="w-full bg-white dark:bg-slate-900 border-l border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden flex flex-col h-full animate-in slide-in-from-right duration-300">
-          
+    <SlideOverDrawer
+      isOpen={isOpen}
+      onClose={onClose}
+      titleId="tax-year-setup-title"
+      widthClass="max-w-xl"
+      panelClassName="overflow-hidden"
+    >
           {/* Drawer Header */}
           <div className="px-6 py-5 bg-slate-50/70 dark:bg-slate-900/50 text-slate-900 dark:text-white flex items-center justify-between shrink-0 border-b border-slate-200 dark:border-slate-800">
             <div className="flex items-center gap-3">
@@ -60,7 +57,7 @@ export const TaxYearSetupModal: React.FC<TaxYearSetupModalProps> = ({
                 <Calendar className="w-6 h-6" />
               </div>
               <div>
-                <h2 className="text-lg font-bold flex items-center gap-2 text-slate-900 dark:text-white">
+                <h2 id="tax-year-setup-title" className="text-lg font-bold flex items-center gap-2 text-slate-900 dark:text-white">
                   Tax Year Setup & Configuration
                   <Sparkles className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
                 </h2>
@@ -69,10 +66,10 @@ export const TaxYearSetupModal: React.FC<TaxYearSetupModalProps> = ({
                 </p>
               </div>
             </div>
-            <button
+            <button type="button"
               onClick={onClose}
               className="p-1.5 rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
-            >
+             aria-label="Close">
               <X className="w-5 h-5" />
             </button>
           </div>
@@ -108,7 +105,7 @@ export const TaxYearSetupModal: React.FC<TaxYearSetupModalProps> = ({
                       onClick={() => setSelectedYear(yr)}
                       className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-all ${
                         selectedYear === yr
-                          ? 'bg-emerald-600 text-slate-900 dark:text-white shadow-xs font-bold'
+                          ? 'bg-emerald-700 text-white shadow-xs font-bold'
                           : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-700'
                       }`}
                     >
@@ -235,8 +232,6 @@ export const TaxYearSetupModal: React.FC<TaxYearSetupModalProps> = ({
               </button>
             </div>
           </form>
-        </div>
-      </div>
-    </div>
+    </SlideOverDrawer>
   );
 };

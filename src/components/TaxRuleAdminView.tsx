@@ -65,6 +65,15 @@ const formatTestCaseInput = (input: Record<string, any>) => {
   return entries;
 };
 
+function isSafeHttpUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
 const TaxRuleCard: React.FC<TaxRuleCardProps> = ({ rule, onStatusTransition }) => {
   const [activeTab, setActiveTab] = useState<'NONE' | 'BRACKETS' | 'TESTS' | 'RAW_JSON'>('NONE');
   const [copied, setCopied] = useState(false);
@@ -75,14 +84,18 @@ const TaxRuleCard: React.FC<TaxRuleCardProps> = ({ rule, onStatusTransition }) =
       if (typeof rule.ruleData === 'object') return rule.ruleData;
       try {
         return JSON.parse(rule.ruleData);
-      } catch {}
+      } catch (err) {
+        console.warn('Invalid JSON in rule.ruleData for', rule.ruleCode, err);
+      }
     }
     if (rule.ruleDataSummary && typeof rule.ruleDataSummary === 'string') {
       const trimmed = rule.ruleDataSummary.trim();
       if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
         try {
           return JSON.parse(trimmed);
-        } catch {}
+        } catch (err) {
+          console.warn('Invalid JSON in rule.ruleDataSummary for', rule.ruleCode, err);
+        }
       }
     }
     return null;
@@ -168,7 +181,7 @@ const TaxRuleCard: React.FC<TaxRuleCardProps> = ({ rule, onStatusTransition }) =
           <span
             className={`text-xs px-3 py-1 rounded-full font-bold uppercase tracking-wider ${
               rule.status === 'ACTIVE'
-                ? 'bg-emerald-600 text-slate-900 dark:text-white shadow-xs'
+                ? 'bg-emerald-700 text-white shadow-xs'
                 : rule.status === 'IN_REVIEW'
                 ? 'bg-amber-500 text-slate-900 dark:text-white shadow-xs'
                 : 'bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
@@ -180,7 +193,7 @@ const TaxRuleCard: React.FC<TaxRuleCardProps> = ({ rule, onStatusTransition }) =
           {rule.status === 'IN_REVIEW' && (
             <button
               onClick={() => onStatusTransition(rule.id, 'ACTIVE')}
-              className="px-3 py-1 bg-emerald-600 hover:bg-emerald-500 text-slate-900 dark:text-white text-xs font-semibold rounded-lg transition shadow-xs cursor-pointer"
+              className="px-3 py-1 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold rounded-lg transition shadow-xs cursor-pointer"
             >
               Activate
             </button>
@@ -246,12 +259,12 @@ const TaxRuleCard: React.FC<TaxRuleCardProps> = ({ rule, onStatusTransition }) =
             <BookOpen className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
             Statute: <strong className="text-slate-900 dark:text-slate-200 font-mono">{rule.statuteReference}</strong>
           </span>
-          {rule.sourceUrl && (
+          {rule.sourceUrl && isSafeHttpUrl(rule.sourceUrl) && (
             <a
               href={rule.sourceUrl}
               target="_blank"
-              rel="noreferrer"
-              className="flex items-center gap-1 text-emerald-600 dark:text-emerald-400 hover:underline font-semibold"
+              rel="noopener noreferrer"
+              className="flex items-center gap-1 text-emerald-700 dark:text-emerald-400 hover:underline font-semibold"
             >
               {rule.sourceTitle || 'Official Citation'}
               <ExternalLink className="w-3 h-3" />
@@ -271,7 +284,7 @@ const TaxRuleCard: React.FC<TaxRuleCardProps> = ({ rule, onStatusTransition }) =
               onClick={() => toggleTab('BRACKETS')}
               className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
                 activeTab === 'BRACKETS'
-                  ? 'bg-emerald-600 text-slate-900 dark:text-white shadow-xs'
+                  ? 'bg-emerald-700 text-white shadow-xs'
                   : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
               }`}
             >
@@ -286,7 +299,7 @@ const TaxRuleCard: React.FC<TaxRuleCardProps> = ({ rule, onStatusTransition }) =
               onClick={() => toggleTab('TESTS')}
               className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
                 activeTab === 'TESTS'
-                  ? 'bg-emerald-600 text-slate-900 dark:text-white shadow-xs'
+                  ? 'bg-emerald-700 text-white shadow-xs'
                   : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
               }`}
             >
@@ -300,7 +313,7 @@ const TaxRuleCard: React.FC<TaxRuleCardProps> = ({ rule, onStatusTransition }) =
             onClick={() => toggleTab('RAW_JSON')}
             className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
               activeTab === 'RAW_JSON'
-                ? 'bg-emerald-600 text-slate-900 dark:text-white shadow-xs'
+                ? 'bg-emerald-700 text-white shadow-xs'
                 : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
             }`}
           >
@@ -473,13 +486,20 @@ export const TaxRuleAdminView: React.FC<TaxRuleAdminViewProps> = ({ employees = 
 
   const fetchRules = () => {
     fetch('/api/tax-rules')
-      .then((res) => res.json())
+      .then((res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status} loading tax rules`);
+        return res.json();
+      })
       .then((data) => {
         if (data.success && Array.isArray(data.rules)) {
           setFetchedRules(data.rules);
+          setFormError(null);
         }
       })
-      .catch(() => {});
+      .catch((err) => {
+        console.warn('Failed to fetch tax rules:', err);
+        setFormError(err instanceof Error ? err.message : 'Unable to load tax rules from server.');
+      });
   };
 
   useEffect(() => {
@@ -590,7 +610,7 @@ export const TaxRuleAdminView: React.FC<TaxRuleAdminViewProps> = ({ employees = 
           </button>
           <button
             onClick={() => setIsModalOpen(true)}
-            className="flex-1 sm:flex-initial justify-center flex items-center gap-2 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 text-slate-900 dark:text-white font-bold rounded-xl transition shadow-xs text-xs cursor-pointer"
+            className="flex-1 sm:flex-initial justify-center flex items-center gap-2 px-3.5 py-2 bg-emerald-700 hover:bg-emerald-800 text-white font-bold rounded-xl transition shadow-xs text-xs cursor-pointer"
           >
             <Plus className="w-4 h-4" />
             <span>Propose Rule Version</span>
@@ -607,13 +627,13 @@ export const TaxRuleAdminView: React.FC<TaxRuleAdminViewProps> = ({ employees = 
               onClick={() => { setSelectedCategory('ALL'); setSelectedPsd('ALL'); }}
               className={`px-3.5 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer ${
                 selectedCategory === 'ALL'
-                  ? 'bg-emerald-600 text-slate-900 dark:text-white shadow-xs'
+                  ? 'bg-emerald-700 text-white shadow-xs'
                   : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
               <Globe className="w-3.5 h-3.5" />
               <span>All Rules</span>
-              <span className="ml-1 px-1.5 py-0.2 rounded-full text-[10px] bg-emerald-700/40 text-slate-900 font-mono">
+              <span className="ml-1 px-1.5 py-0.5 rounded-full text-[11px] bg-emerald-900/30 text-white font-mono">
                 {rules.length}
               </span>
             </button>
@@ -622,7 +642,7 @@ export const TaxRuleAdminView: React.FC<TaxRuleAdminViewProps> = ({ employees = 
               onClick={() => { setSelectedCategory('FEDERAL'); setSelectedPsd('ALL'); }}
               className={`px-3.5 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer ${
                 selectedCategory === 'FEDERAL'
-                  ? 'bg-emerald-600 text-slate-900 dark:text-white shadow-xs'
+                  ? 'bg-emerald-700 text-white shadow-xs'
                   : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
@@ -634,7 +654,7 @@ export const TaxRuleAdminView: React.FC<TaxRuleAdminViewProps> = ({ employees = 
               onClick={() => { setSelectedCategory('STATE'); setSelectedPsd('ALL'); }}
               className={`px-3.5 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer ${
                 selectedCategory === 'STATE'
-                  ? 'bg-emerald-600 text-slate-900 dark:text-white shadow-xs'
+                  ? 'bg-emerald-700 text-white shadow-xs'
                   : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
@@ -646,7 +666,7 @@ export const TaxRuleAdminView: React.FC<TaxRuleAdminViewProps> = ({ employees = 
               onClick={() => { setSelectedCategory('PA_PSD'); }}
               className={`px-3.5 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer ${
                 selectedCategory === 'PA_PSD'
-                  ? 'bg-emerald-600 text-slate-900 dark:text-white shadow-xs'
+                  ? 'bg-emerald-700 text-white shadow-xs'
                   : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
               }`}
             >

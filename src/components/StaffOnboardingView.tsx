@@ -38,9 +38,10 @@ export function StaffOnboardingView({
   const w2Employees = safeEmployees.filter((e) => e.employmentType !== '1099_CONTRACTOR');
   const contractors = safeEmployees.filter((e) => e.employmentType === '1099_CONTRACTOR');
   
-  // Calculate W-4 completion / PA PSD configuration status
+  // Calculate W-4 completion / PA PSD configuration status.
+  // Electronic filing needs the encrypted full SSN, not only the last 4 digits.
   const fullyConfiguredCount = safeEmployees.filter(
-    (e) => Boolean(e.ssnLastFour) && Boolean(e.paPsdCode) && Boolean(e.w4FilingStatus)
+    (e) => Boolean(e.ssnEncrypted) && Boolean(e.ssnLastFour) && Boolean(e.paPsdCode) && Boolean(e.w4FilingStatus)
   ).length;
 
   return (

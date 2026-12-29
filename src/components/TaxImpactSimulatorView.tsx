@@ -234,7 +234,7 @@ export const TaxImpactSimulatorView: React.FC<Props> = ({ company }) => {
               ${result.netBusinessProfit.toLocaleString('en-US', { minimumFractionDigits: 2 })}
             </div>
             {activeTooltip === 'profit' && (
-              <div className="mt-2 p-2 rounded-lg bg-slate-900 text-slate-900 dark:text-white dark:bg-slate-800 border border-slate-700 text-[11px] leading-tight">
+              <div className="mt-2 p-2 rounded-lg bg-slate-100 text-slate-900 dark:text-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-[11px] leading-tight">
                 Gross Revenue minus total deductible expenses. Subject to Schedule C / Self-Employment Tax.
               </div>
             )}
@@ -257,7 +257,7 @@ export const TaxImpactSimulatorView: React.FC<Props> = ({ company }) => {
               ${result.qbiDeduction.toLocaleString('en-US', { minimumFractionDigits: 2 })}
             </div>
             {activeTooltip === 'qbi' && (
-              <div className="mt-2 p-2 rounded-lg bg-slate-900 text-slate-900 dark:text-white dark:bg-slate-800 border border-slate-700 text-[11px] leading-tight">
+              <div className="mt-2 p-2 rounded-lg bg-slate-100 text-slate-900 dark:text-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-[11px] leading-tight">
                 20% IRS tax deduction on qualified pass-through net business profit (Form 1040 line 13).
               </div>
             )}
@@ -280,7 +280,7 @@ export const TaxImpactSimulatorView: React.FC<Props> = ({ company }) => {
               ${result.selfEmploymentTax.toLocaleString('en-US', { minimumFractionDigits: 2 })}
             </div>
             {activeTooltip === 'se' && (
-              <div className="mt-2 p-2 rounded-lg bg-slate-900 text-slate-900 dark:text-white dark:bg-slate-800 border border-slate-700 text-[11px] leading-tight">
+              <div className="mt-2 p-2 rounded-lg bg-slate-100 text-slate-900 dark:text-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-[11px] leading-tight">
                 15.3% Social Security & Medicare tax on Schedule C net business profit (for sole props / single-member LLCs).
               </div>
             )}
@@ -303,7 +303,7 @@ export const TaxImpactSimulatorView: React.FC<Props> = ({ company }) => {
               ${result.totalTaxLiability.toLocaleString('en-US', { minimumFractionDigits: 2 })}
             </div>
             {activeTooltip === 'liability' && (
-              <div className="mt-2 p-2 rounded-lg bg-slate-900 text-slate-900 dark:text-white dark:bg-slate-800 border border-slate-700 text-[11px] leading-tight">
+              <div className="mt-2 p-2 rounded-lg bg-slate-100 text-slate-900 dark:text-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-[11px] leading-tight">
                 Combined federal, state, and payroll taxes owed on personal W-2 salary and business profit combined.
               </div>
             )}

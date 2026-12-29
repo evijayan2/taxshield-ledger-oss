@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { CheckCircle2, AlertTriangle, AlertCircle, Info, X } from 'lucide-react';
 
 export interface ToastMessage {
@@ -19,27 +19,42 @@ interface ToastNotificationProps {
  * Replaces browser-native alert/confirm popups with accessible, styled banners.
  */
 export function ToastNotification({ toasts, onDismiss }: ToastNotificationProps) {
+  const timersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+
   useEffect(() => {
-    if (toasts.length === 0) return;
-
-    const timers = toasts.map((t) => {
-      const ms = t.duration || 5000;
-      return setTimeout(() => {
-        onDismiss(t.id);
-      }, ms);
-    });
-
-    return () => {
-      timers.forEach(clearTimeout);
-    };
+    const activeIds = new Set(toasts.map((t) => t.id));
+    for (const [id, timer] of timersRef.current.entries()) {
+      if (!activeIds.has(id)) {
+        clearTimeout(timer);
+        timersRef.current.delete(id);
+      }
+    }
+    for (const t of toasts) {
+      if (!timersRef.current.has(t.id)) {
+        const ms = t.duration || 5000;
+        const timer = setTimeout(() => {
+          timersRef.current.delete(t.id);
+          onDismiss(t.id);
+        }, ms);
+        timersRef.current.set(t.id, timer);
+      }
+    }
   }, [toasts, onDismiss]);
+
+  useEffect(() => {
+    const map = timersRef.current;
+    return () => {
+      for (const timer of map.values()) clearTimeout(timer);
+      map.clear();
+    };
+  }, []);
 
   if (toasts.length === 0) return null;
 
   return (
     <aside
       aria-label="Notifications"
-      className="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none px-4 sm:px-0"
+      className="fixed bottom-4 inset-x-4 sm:inset-x-auto sm:right-4 z-50 flex flex-col gap-2 sm:max-w-sm sm:w-full pointer-events-none"
     >
       {toasts.map((toast) => {
         const isSuccess = toast.type === 'success';
@@ -85,7 +100,7 @@ export function ToastNotification({ toasts, onDismiss }: ToastNotificationProps)
             <button
               type="button"
               onClick={() => onDismiss(toast.id)}
-              className="shrink-0 p-1 rounded-md text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 transition-colors cursor-pointer"
+              className="shrink-0 p-1 rounded-md text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer"
               aria-label="Dismiss notification"
             >
               <X className="w-4 h-4" />

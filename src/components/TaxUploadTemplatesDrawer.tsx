@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useDialogA11y } from './SlideOverDrawer';
 import { X, Upload, FileSpreadsheet, CheckCircle2, AlertCircle, Trash2, ExternalLink, ShieldCheck } from 'lucide-react';
 import {
   SUPPORTED_UPLOAD_PORTALS,
@@ -112,6 +113,7 @@ export const TaxUploadTemplatesDrawer: React.FC<TaxUploadTemplatesDrawerProps> =
     }
   }, [isOpen, loadTemplates]);
 
+  const dialogPanelRef = useDialogA11y({ isOpen: isOpen, onClose });
   if (!isOpen) return null;
 
   const handleSelectPortal = (key: UploadPortalKey) => {
@@ -203,8 +205,8 @@ export const TaxUploadTemplatesDrawer: React.FC<TaxUploadTemplatesDrawerProps> =
   };
 
   return (
-    <div className="fixed inset-0 z-50 overflow-hidden" role="dialog" aria-modal="true">
-      <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm transition-opacity" onClick={onClose} />
+    <div ref={dialogPanelRef} tabIndex={-1} className="fixed inset-0 z-50 overflow-hidden" role="dialog" aria-modal="true" aria-label="Tax Upload Templates">
+      <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm transition-opacity" onClick={onClose} aria-hidden="true" />
       <div className="fixed inset-y-0 right-0 max-w-2xl w-full flex">
         <div className="glass-panel w-full bg-white dark:bg-slate-900 border-l border-slate-200 dark:border-slate-800 shadow-2xl overflow-y-auto flex flex-col h-full animate-in slide-in-from-right duration-300 p-6 space-y-5 text-xs text-slate-900 dark:text-slate-100">
           <div className="flex items-start justify-between border-b border-slate-200 dark:border-slate-800 pb-4">

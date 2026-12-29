@@ -14,19 +14,19 @@ import {
   decryptTIN,
   type UploadFileFormat,
 } from 'taxshield-ledger-core';
+import {
+  ClientError,
+  formatUtcDateOnly,
+  parseStrictDateOnly,
+  sendSafeError,
+  setNoStoreHeaders,
+  validateCompanyAccess,
+} from './routeUtils.js';
 
 export const taxUploadTemplateRouter = Router();
 
-function validateCompanyAccess(req: AuthenticatedRequest, res: Response, targetCompanyId: string): boolean {
-  if (!req.membership || req.membership.companyId !== targetCompanyId) {
-    res.status(403).json({
-      success: false,
-      error: 'Forbidden. Cross-company access is strictly prohibited.',
-    });
-    return false;
-  }
-  return true;
-}
+const MAX_TEMPLATE_BYTES = 2 * 1024 * 1024;
+const PORTAL_KEY_PATTERN = /^[a-zA-Z0-9_-]{1,64}$/;
 
 /**
  * GET /companies/:id/upload-templates
@@ -35,7 +35,9 @@ function validateCompanyAccess(req: AuthenticatedRequest, res: Response, targetC
 taxUploadTemplateRouter.get(
   '/companies/:id/upload-templates',
   requireAuth,
+  requireOwner,
   async (req: AuthenticatedRequest, res: Response) => {
+    setNoStoreHeaders(res);
     const companyId = req.params.id;
     if (!validateCompanyAccess(req, res, companyId)) return;
 
@@ -50,8 +52,8 @@ taxUploadTemplateRouter.get(
         templates,
         supportedPortals: SUPPORTED_UPLOAD_PORTALS,
       });
-    } catch (err: any) {
-      return res.status(500).json({ success: false, error: err.message });
+    } catch (err: unknown) {
+      return sendSafeError(res, err, 500, 'Failed to load upload templates.', 'uploadTemplate.list');
     }
   }
 );
@@ -66,8 +68,13 @@ taxUploadTemplateRouter.put(
   requireAuth,
   requireOwner,
   async (req: AuthenticatedRequest, res: Response) => {
+    setNoStoreHeaders(res);
     const { id: companyId, portalKey } = req.params;
     if (!validateCompanyAccess(req, res, companyId)) return;
+
+    if (!PORTAL_KEY_PATTERN.test(portalKey)) {
+      return res.status(400).json({ success: false, error: 'Invalid portalKey format.' });
+    }
 
     const {
       portalLabel,
@@ -80,14 +87,22 @@ taxUploadTemplateRouter.put(
       notes,
     } = req.body ?? {};
 
-    if (!portalLabel || !jurisdiction) {
+    if (!portalLabel || typeof portalLabel !== 'string' || !jurisdiction || typeof jurisdiction !== 'string') {
       return res.status(400).json({
         success: false,
         error: 'Missing required fields: portalLabel and jurisdiction.',
       });
     }
 
-    if (isEnabled && (!templateFileName || !String(templateContent ?? '').trim())) {
+    const contentStr = String(templateContent ?? '');
+    if (Buffer.byteLength(contentStr, 'utf8') > MAX_TEMPLATE_BYTES) {
+      return res.status(400).json({
+        success: false,
+        error: 'Template content exceeds maximum allowed size.',
+      });
+    }
+
+    if (isEnabled && (!templateFileName || typeof templateFileName !== 'string' || !contentStr.trim())) {
       return res.status(400).json({
         success: false,
         error: 'A template file must be provided when enabling an upload option.',
@@ -97,9 +112,17 @@ taxUploadTemplateRouter.put(
     try {
       const parsed = parseTaxUploadTemplate(
         String(templateFileName || `${portalKey}.csv`),
-        String(templateContent || ''),
+        contentStr,
         fileFormat as UploadFileFormat | undefined
       );
+
+      const cleanFileName = String(templateFileName || `${portalKey}.csv`).trim().slice(0, 255);
+      const cleanPsd = typeof businessLocationPsd === 'string' && businessLocationPsd.trim()
+        ? businessLocationPsd.trim().slice(0, 32)
+        : null;
+      const cleanNotes = typeof notes === 'string' && notes.trim()
+        ? notes.trim().slice(0, 1000)
+        : null;
 
       const template = await prisma.$transaction(async (tx) => {
         const upserted = await tx.taxFilingUploadTemplate.upsert({
@@ -107,30 +130,30 @@ taxUploadTemplateRouter.put(
             companyId_portalKey: { companyId, portalKey },
           },
           update: {
-            portalLabel: String(portalLabel).trim(),
-            jurisdiction: String(jurisdiction).trim(),
+            portalLabel: portalLabel.trim().slice(0, 128),
+            jurisdiction: jurisdiction.trim().slice(0, 64),
             fileFormat: parsed.fileFormat,
             isEnabled: Boolean(isEnabled),
-            templateFileName: String(templateFileName).trim(),
-            templateContent: String(templateContent),
+            templateFileName: cleanFileName,
+            templateContent: contentStr,
             templateHashSha256: parsed.templateHashSha256,
             detectedHeaders: parsed.detectedHeaders,
-            businessLocationPsd: businessLocationPsd ? String(businessLocationPsd).trim() : null,
-            notes: notes ? String(notes).trim() : null,
+            businessLocationPsd: cleanPsd,
+            notes: cleanNotes,
           },
           create: {
             companyId,
             portalKey,
-            portalLabel: String(portalLabel).trim(),
-            jurisdiction: String(jurisdiction).trim(),
+            portalLabel: portalLabel.trim().slice(0, 128),
+            jurisdiction: jurisdiction.trim().slice(0, 64),
             fileFormat: parsed.fileFormat,
             isEnabled: Boolean(isEnabled),
-            templateFileName: String(templateFileName).trim(),
-            templateContent: String(templateContent),
+            templateFileName: cleanFileName,
+            templateContent: contentStr,
             templateHashSha256: parsed.templateHashSha256,
             detectedHeaders: parsed.detectedHeaders,
-            businessLocationPsd: businessLocationPsd ? String(businessLocationPsd).trim() : null,
-            notes: notes ? String(notes).trim() : null,
+            businessLocationPsd: cleanPsd,
+            notes: cleanNotes,
           },
         });
 
@@ -162,8 +185,8 @@ taxUploadTemplateRouter.put(
         template,
         warnings: parsed.warnings,
       });
-    } catch (err: any) {
-      return res.status(400).json({ success: false, error: err.message });
+    } catch (err: unknown) {
+      return sendSafeError(res, err, 400, 'Failed to save upload template.', 'uploadTemplate.upsert');
     }
   }
 );
@@ -177,8 +200,13 @@ taxUploadTemplateRouter.delete(
   requireAuth,
   requireOwner,
   async (req: AuthenticatedRequest, res: Response) => {
+    setNoStoreHeaders(res);
     const { id: companyId, portalKey } = req.params;
     if (!validateCompanyAccess(req, res, companyId)) return;
+
+    if (!PORTAL_KEY_PATTERN.test(portalKey)) {
+      return res.status(400).json({ success: false, error: 'Invalid portalKey format.' });
+    }
 
     try {
       const existing = await prisma.taxFilingUploadTemplate.findUnique({
@@ -212,8 +240,8 @@ taxUploadTemplateRouter.delete(
       });
 
       return res.json({ success: true });
-    } catch (err: any) {
-      return res.status(500).json({ success: false, error: err.message });
+    } catch (err: unknown) {
+      return sendSafeError(res, err, 500, 'Failed to delete upload template.', 'uploadTemplate.delete');
     }
   }
 );
@@ -227,8 +255,13 @@ taxUploadTemplateRouter.post(
   requireAuth,
   requireOwner,
   async (req: AuthenticatedRequest, res: Response) => {
+    setNoStoreHeaders(res);
     const { id: companyId, runId, portalKey } = req.params;
     if (!validateCompanyAccess(req, res, companyId)) return;
+
+    if (!PORTAL_KEY_PATTERN.test(portalKey)) {
+      return res.status(400).json({ success: false, error: 'Invalid portalKey format.' });
+    }
 
     try {
       const [company, template, payrollRun, employees] = await Promise.all([
@@ -266,34 +299,44 @@ taxUploadTemplateRouter.post(
       }
 
       const toIsoDate = (val: Date | string): string =>
-        (val instanceof Date ? val.toISOString() : String(val || '')).slice(0, 10);
+        val instanceof Date ? formatUtcDateOnly(val) : String(val || '').slice(0, 10);
 
-      const resolvedRun = payrollRun
-        ? {
-            id: payrollRun.id,
-            periodStart: toIsoDate(payrollRun.periodStart as Date | string),
-            periodEnd: toIsoDate(payrollRun.periodEnd as Date | string),
-            payDate: toIsoDate(payrollRun.payDate as Date | string),
-          }
-        : {
-            id: String(fallbackRun.id),
-            periodStart: String(fallbackRun.periodStart || ''),
-            periodEnd: String(fallbackRun.periodEnd || ''),
-            payDate: String(fallbackRun.payDate || fallbackRun.periodEnd || ''),
-          };
+      let resolvedRun: { id: string; periodStart: string; periodEnd: string; payDate: string };
+      if (payrollRun) {
+        resolvedRun = {
+          id: payrollRun.id,
+          periodStart: toIsoDate(payrollRun.periodStart as Date | string),
+          periodEnd: toIsoDate(payrollRun.periodEnd as Date | string),
+          payDate: toIsoDate(payrollRun.payDate as Date | string),
+        };
+      } else {
+        const pStart = parseStrictDateOnly(fallbackRun.periodStart);
+        const pEnd = parseStrictDateOnly(fallbackRun.periodEnd);
+        const pDate = parseStrictDateOnly(fallbackRun.payDate || fallbackRun.periodEnd);
+        if (!pStart || !pEnd || !pDate) {
+          return res.status(400).json({ success: false, error: 'Invalid payroll run dates. Expected YYYY-MM-DD.' });
+        }
+        resolvedRun = {
+          id: String(fallbackRun.id),
+          periodStart: pStart.iso,
+          periodEnd: pEnd.iso,
+          payDate: pDate.iso,
+        };
+      }
 
       const resolvedStubs = payrollRun?.payStubs?.length
         ? payrollRun.payStubs
         : (fallbackStubs ?? []);
 
       const rawEmployees = employees.length > 0 ? employees : fallbackEmployees;
+      const dbEmployeesById = new Map<string, any>(employees.map((e: any) => [e.id, e]));
       const resolvedEmployees = rawEmployees.map((emp: any) => {
-        const fallbackEmp = fallbackEmployees.find((f: any) => f?.id === emp?.id);
-        let ssn = emp?.ssn || fallbackEmp?.ssn;
-        const encryptedSsn = emp?.ssnEncrypted || fallbackEmp?.ssnEncrypted;
-        if (!ssn && encryptedSsn) {
+        // Only ever decrypt ssnEncrypted fetched from this company's DB rows (prevents decryption oracle).
+        const dbEmp = dbEmployeesById.get(emp?.id);
+        let ssn: string | undefined;
+        if (dbEmp?.ssnEncrypted) {
           try {
-            ssn = decryptTIN(encryptedSsn);
+            ssn = decryptTIN(dbEmp.ssnEncrypted);
           } catch {
             // Fall back to ssnLastFour if decryption key is unavailable or payload is invalid
           }
@@ -321,8 +364,18 @@ taxUploadTemplateRouter.post(
       });
 
       return res.json({ success: true, ...exported });
-    } catch (err: any) {
-      return res.status(400).json({ success: false, error: err.message });
+    } catch (err: unknown) {
+      // Surface SSN gaps so the client can name the staff member who needs a full SSN.
+      if (err instanceof Error && err.message.startsWith('Valid full 9-digit SSN is required')) {
+        return sendSafeError(
+          res,
+          new ClientError(400, err.message),
+          400,
+          'Failed to generate tax upload export.',
+          'uploadTemplate.export'
+        );
+      }
+      return sendSafeError(res, err, 400, 'Failed to generate tax upload export.', 'uploadTemplate.export');
     }
   }
 );

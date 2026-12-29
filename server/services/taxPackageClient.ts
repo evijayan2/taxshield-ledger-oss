@@ -8,6 +8,7 @@ export {
   computeVersionChecksum,
   computePackageChecksum,
   verifyPackageChecksum,
+  verifyPackageSignature,
   evaluatePackageTestCases,
   fetchRemotePackageCatalog,
   fetchAndVerifyPackage,

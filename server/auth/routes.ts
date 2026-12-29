@@ -1,17 +1,78 @@
 import { Router, Request, Response } from 'express';
+import crypto from 'crypto';
 import { prisma } from '../prisma.js';
 import { normalizeEmail, hashPassword, verifyPassword } from './password.js';
-import { createSession, revokeSession, revokeAllUserSessions, hashToken, generateOpaqueToken, DEFAULT_SESSION_DURATION_MS } from './session.js';
-import { requireAuth, requireOwner, extractSessionToken, SESSION_COOKIE_NAME, AuthenticatedRequest } from './middleware.js';
-import { loginLimiter, resetLimiter, inviteLimiter } from './rateLimiter.js';
+import {
+  createSession,
+  revokeSession,
+  revokeAllUserSessions,
+  hashToken,
+  generateOpaqueToken,
+} from './session.js';
+import {
+  requireAuth,
+  requireOwner,
+  extractSessionToken,
+  SESSION_COOKIE_NAME,
+  AuthenticatedRequest,
+} from './middleware.js';
+import {
+  loginLimiter,
+  resetLimiter,
+  inviteLimiter,
+  bootstrapLimiter,
+  staffResetLimiter,
+  credentialUpdateLimiter,
+} from './rateLimiter.js';
 import { getEmailProvider } from './email/index.js';
-import { getActiveCompanyForUser } from './companyContext.js';
 import { SUPPORTED_STATES } from '../../src/utils/supportedStates.js';
-import { isValidEin, isValidEmail, formatEin } from '../../src/utils/validators.js';
+import { isValidEin, isValidEmail, isValidZipCode } from '../../src/utils/validators.js';
+import { recordAuditLog } from '../../src/lib/audit.js';
 
 export const authRouter = Router();
 
-// Cookie helper
+const ALLOWED_PAY_FREQUENCIES = new Set(['WEEKLY', 'BI_WEEKLY', 'SEMI_MONTHLY', 'MONTHLY']);
+const ALLOWED_FILING_FREQUENCIES = new Set(['WEEKLY', 'SEMI_WEEKLY', 'MONTHLY', 'QUARTERLY', 'ANNUAL']);
+
+function resolveTrustedBaseUrl(): string {
+  const configured = (process.env.APP_BASE_URL || process.env.PUBLIC_APP_URL || '').trim().replace(/\/+$/, '');
+  if (configured) return configured;
+  if (process.env.NODE_ENV === 'production' && process.env.VERCEL_URL) {
+    return `https://${process.env.VERCEL_URL}`;
+  }
+  return `http://localhost:${process.env.PORT || 3000}`;
+}
+
+function escapeHtml(value: string): string {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function maskEmail(email?: string | null): string {
+  if (!email) return '••••';
+  const [local, domain] = email.split('@');
+  if (!domain) return '••••';
+  return `${local.slice(0, 2)}***@${domain}`;
+}
+
+function sendSafeError(res: Response, status: number, publicMessage: string, err: unknown, context: string): void {
+  const correlationId = crypto.randomUUID().slice(0, 8);
+  console.error(`[auth:${context}] correlationId=${correlationId}`, err instanceof Error ? err.message : 'unknown error');
+  res.status(status).json({
+    success: false,
+    error: publicMessage,
+    correlationId,
+  });
+}
+
+function isValidStateCode(code: unknown): code is string {
+  return typeof code === 'string' && /^[A-Za-z]{2}$/.test(code.trim());
+}
+
 function setSessionCookie(res: Response, token: string, expiresAt: Date) {
   const isProd = process.env.NODE_ENV === 'production';
   res.cookie(SESSION_COOKIE_NAME, token, {
@@ -31,7 +92,6 @@ function clearSessionCookie(res: Response) {
 
 /**
  * GET /api/auth/supported-states
- * Returns the list of states with verified tax rule details in the ledger engine.
  */
 authRouter.get('/supported-states', (_req: Request, res: Response) => {
   res.json({
@@ -42,71 +102,24 @@ authRouter.get('/supported-states', (_req: Request, res: Response) => {
 
 /**
  * GET /api/auth/bootstrap-status
- * Determines if initial company & owner setup is required.
+ * Read-only check indicating whether initial setup is required.
+ * Triggers NO database writes or outbound TaxPack syncs.
  */
-authRouter.get('/bootstrap-status', async (req: Request, res: Response) => {
+authRouter.get('/bootstrap-status', async (_req: Request, res: Response) => {
   try {
-    const userCount = await prisma.user.count();
-    const existingCompany = await prisma.company.findFirst({
-      select: {
-        id: true,
-        name: true,
-        ein: true,
-        stateTaxId: true,
-        address: true,
-        city: true,
-        state: true,
-        zip: true,
-        ownerEmail: true,
-        ownerName: true,
-        stateFilingFrequency: true,
-        payFrequency: true,
-      },
-    });
-
-    let activeRuleCount = await prisma.taxRuleVersion.count({
-      where: { status: 'ACTIVE' },
-    });
-
-    if (userCount === 0 && activeRuleCount === 0) {
-      try {
-        const defaultTaxPackUrl =
-          process.env.TAXPACK_SERVER_URL ||
-          process.env.TAX_PACKAGE_SERVER_URL;
-        if (defaultTaxPackUrl) {
-          const { syncAllAvailablePackages } = await import('../services/taxPackageClient.js');
-          console.log(`[BOOTSTRAP-STATUS] Auto-syncing regulatory tax rules from ${defaultTaxPackUrl}...`);
-          await syncAllAvailablePackages(defaultTaxPackUrl, {
-            actorId: 'system_bootstrap',
-            activateImmediately: true,
-          });
-          activeRuleCount = await prisma.taxRuleVersion.count({
-            where: { status: 'ACTIVE' },
-          });
-        }
-      } catch (syncErr: any) {
-        console.warn('[BOOTSTRAP-STATUS] Initial tax package sync attempt:', syncErr);
-      }
-    }
-
-    if (userCount === 0) {
-      res.json({
-        bootstrapRequired: true,
-        hasCompany: Boolean(existingCompany),
-        company: existingCompany || null,
-        activeTaxRules: activeRuleCount,
-      });
-      return;
-    }
+    const [userCount, companyCount, activeRuleCount] = await Promise.all([
+      prisma.user.count(),
+      prisma.company.count(),
+      prisma.taxRuleVersion.count({ where: { status: 'ACTIVE' } }),
+    ]);
 
     res.json({
-      bootstrapRequired: false,
-      hasCompany: true,
+      bootstrapRequired: userCount === 0,
+      hasCompany: userCount > 0 ? true : companyCount > 0,
       activeTaxRules: activeRuleCount,
     });
-  } catch (err: any) {
-    console.error('Error checking bootstrap status:', err);
-    res.status(500).json({ success: false, error: err.message || 'Database check failed' });
+  } catch (err: unknown) {
+    sendSafeError(res, 500, 'Unable to verify initialization status.', err, 'bootstrap-status');
   }
 });
 
@@ -114,7 +127,7 @@ authRouter.get('/bootstrap-status', async (req: Request, res: Response) => {
  * POST /api/auth/bootstrap
  * Unified bootstrap endpoint: creates Company + Primary Owner User + Credential + Session atomically.
  */
-authRouter.post('/bootstrap', async (req: Request, res: Response) => {
+authRouter.post('/bootstrap', bootstrapLimiter, async (req: Request, res: Response) => {
   try {
     const userCount = await prisma.user.count();
     if (userCount > 0) {
@@ -125,19 +138,15 @@ authRouter.post('/bootstrap', async (req: Request, res: Response) => {
       return;
     }
 
-    // Verify that tax rules have been ingested from TaxPack server before allowing company creation
     let activeRuleCount = await prisma.taxRuleVersion.count({
       where: { status: 'ACTIVE' },
     });
 
     if (activeRuleCount === 0) {
       try {
-        const defaultTaxPackUrl =
-          process.env.TAXPACK_SERVER_URL ||
-          process.env.TAX_PACKAGE_SERVER_URL;
+        const defaultTaxPackUrl = process.env.TAXPACK_SERVER_URL || process.env.TAX_PACKAGE_SERVER_URL;
         if (defaultTaxPackUrl) {
           const { syncAllAvailablePackages } = await import('../services/taxPackageClient.js');
-          console.log(`[BOOTSTRAP] No active tax rules detected. Auto-syncing from TaxPack server: ${defaultTaxPackUrl}...`);
           await syncAllAvailablePackages(defaultTaxPackUrl, {
             actorId: 'system_bootstrap',
             activateImmediately: true,
@@ -146,8 +155,8 @@ authRouter.post('/bootstrap', async (req: Request, res: Response) => {
             where: { status: 'ACTIVE' },
           });
         }
-      } catch (syncErr: any) {
-        console.error('[BOOTSTRAP] Automatic tax package sync failed:', syncErr);
+      } catch (syncErr: unknown) {
+        console.error('[auth:bootstrap] Tax package sync failed:', syncErr instanceof Error ? syncErr.message : 'unknown error');
       }
     }
 
@@ -175,34 +184,50 @@ authRouter.post('/bootstrap', async (req: Request, res: Response) => {
       password,
       confirmPassword,
       displayName,
-    } = req.body;
+    } = req.body ?? {};
 
-    const finalCompanyName = (companyName || '').trim();
-    const finalEin = (ein || '').trim();
-    const targetEmail = normalizeEmail(email || ownerEmail || companyEmail || '');
-    const userDisplayName = (displayName || '').trim();
+    const finalCompanyName = String(companyName || '').trim();
+    const finalEin = String(ein || '').trim();
+    const targetEmail = normalizeEmail(String(email || ownerEmail || companyEmail || ''));
+    const userDisplayName = String(displayName || '').trim();
+    const finalState = String(state || 'PA').trim().toUpperCase();
+    const finalZip = String(zip || '').trim();
+    const finalFilingFreq = String(stateFilingFrequency || 'MONTHLY').trim().toUpperCase();
+    const finalPayFreq = String(payFrequency || 'BI_WEEKLY').trim().toUpperCase();
 
-    if (!finalCompanyName) {
-      res.status(400).json({ success: false, error: 'Company Legal Name is required.' });
+    if (!finalCompanyName || finalCompanyName.length > 200) {
+      res.status(400).json({ success: false, error: 'Company Legal Name is required (max 200 characters).' });
       return;
     }
-
     if (!isValidEin(finalEin)) {
       res.status(400).json({ success: false, error: 'A valid 9-digit Federal EIN (XX-XXXXXXX) is required.' });
       return;
     }
-
     if (!targetEmail || !isValidEmail(targetEmail)) {
       res.status(400).json({ success: false, error: 'A valid owner email address is required.' });
       return;
     }
-
-    if (!password || password.length < 8) {
+    if (!isValidStateCode(finalState)) {
+      res.status(400).json({ success: false, error: 'State must be a valid 2-letter US state code.' });
+      return;
+    }
+    if (finalZip && !isValidZipCode(finalZip)) {
+      res.status(400).json({ success: false, error: 'ZIP code must be 5 digits or ZIP+4.' });
+      return;
+    }
+    if (!ALLOWED_FILING_FREQUENCIES.has(finalFilingFreq)) {
+      res.status(400).json({ success: false, error: 'Invalid stateFilingFrequency value.' });
+      return;
+    }
+    if (!ALLOWED_PAY_FREQUENCIES.has(finalPayFreq)) {
+      res.status(400).json({ success: false, error: 'Invalid payFrequency value.' });
+      return;
+    }
+    if (typeof password !== 'string' || password.length < 8) {
       res.status(400).json({ success: false, error: 'Password must be at least 8 characters long.' });
       return;
     }
-
-    if (confirmPassword && password !== confirmPassword) {
+    if (confirmPassword !== undefined && password !== confirmPassword) {
       res.status(400).json({ success: false, error: 'Passwords do not match.' });
       return;
     }
@@ -210,45 +235,29 @@ authRouter.post('/bootstrap', async (req: Request, res: Response) => {
     const passwordHash = await hashPassword(password);
 
     const result = await prisma.$transaction(async (tx) => {
-      // Upsert company
-      const existingCompany = await tx.company.findFirst();
-      let company;
-      if (existingCompany) {
-        company = await tx.company.update({
-          where: { id: existingCompany.id },
-          data: {
-            name: finalCompanyName,
-            ein: finalEin,
-            stateTaxId: (stateTaxId || '').trim(),
-            address: (address || '').trim(),
-            city: (city || '').trim(),
-            state: (state || 'PA').trim(),
-            zip: (zip || '').trim(),
-            ownerName: userDisplayName || 'Managing Owner',
-            ownerEmail: targetEmail,
-            stateFilingFrequency: stateFilingFrequency || 'MONTHLY',
-            payFrequency: payFrequency || 'BI_WEEKLY',
-          },
-        });
-      } else {
-        company = await tx.company.create({
-          data: {
-            name: finalCompanyName,
-            ein: finalEin,
-            stateTaxId: (stateTaxId || '').trim(),
-            address: (address || '').trim(),
-            city: (city || '').trim(),
-            state: (state || 'PA').trim(),
-            zip: (zip || '').trim(),
-            ownerName: userDisplayName || 'Managing Owner',
-            ownerEmail: targetEmail,
-            stateFilingFrequency: stateFilingFrequency || 'MONTHLY',
-            payFrequency: payFrequency || 'BI_WEEKLY',
-          },
-        });
+      const txUserCount = await tx.user.count();
+      if (txUserCount > 0) {
+        throw new Error('ALREADY_INITIALIZED');
       }
 
-      // Create owner user
+      const existingCompany = await tx.company.findFirst();
+      const companyData = {
+        name: finalCompanyName,
+        ein: finalEin,
+        stateTaxId: String(stateTaxId || '').trim(),
+        address: String(address || '').trim(),
+        city: String(city || '').trim(),
+        state: finalState,
+        zip: finalZip,
+        ownerName: userDisplayName || 'Managing Owner',
+        ownerEmail: targetEmail,
+        stateFilingFrequency: finalFilingFreq,
+        payFrequency: finalPayFreq,
+      };
+      const company = existingCompany
+        ? await tx.company.update({ where: { id: existingCompany.id }, data: companyData })
+        : await tx.company.create({ data: companyData });
+
       const newUser = await tx.user.create({
         data: {
           email: targetEmail,
@@ -257,15 +266,10 @@ authRouter.post('/bootstrap', async (req: Request, res: Response) => {
         },
       });
 
-      // Create password credential
       await tx.passwordCredential.create({
-        data: {
-          userId: newUser.id,
-          passwordHash,
-        },
+        data: { userId: newUser.id, passwordHash },
       });
 
-      // Create owner membership
       const membership = await tx.companyMembership.create({
         data: {
           userId: newUser.id,
@@ -276,24 +280,18 @@ authRouter.post('/bootstrap', async (req: Request, res: Response) => {
         },
       });
 
-      // Ensure default TaxYear 2026 exists
       const existingTaxYear = await tx.taxYear.findFirst({
         where: { companyId: company.id, year: 2026 },
       });
       if (!existingTaxYear) {
         await tx.taxYear.create({
-          data: {
-            companyId: company.id,
-            year: 2026,
-            status: 'OPEN',
-          },
+          data: { companyId: company.id, year: 2026, status: 'OPEN' },
         });
       }
 
       return { user: newUser, membership, company };
     });
 
-    // Create session & set cookie
     const { opaqueToken, expiresAt } = await createSession(result.user.id);
     setSessionCookie(res, opaqueToken, expiresAt);
 
@@ -311,27 +309,21 @@ authRouter.post('/bootstrap', async (req: Request, res: Response) => {
         status: result.membership.status,
       },
     });
-  } catch (err: any) {
-    console.error('Unified bootstrap error:', err);
-    res.status(500).json({ success: false, error: err.message });
+  } catch (err: unknown) {
+    if (err instanceof Error && err.message === 'ALREADY_INITIALIZED') {
+      res.status(409).json({ success: false, error: 'System is already initialized. Bootstrap is locked.' });
+      return;
+    }
+    sendSafeError(res, 500, 'Unable to complete initial setup.', err, 'bootstrap');
   }
 });
 
 /**
  * POST /api/auth/bootstrap/company
- * Step 1 of bootstrap: register or configure the company details.
+ * Legacy step 1 of bootstrap — guarded transactionally & rate-limited.
  */
-authRouter.post('/bootstrap/company', async (req: Request, res: Response) => {
+authRouter.post('/bootstrap/company', bootstrapLimiter, async (req: Request, res: Response) => {
   try {
-    const userCount = await prisma.user.count();
-    if (userCount > 0) {
-      res.status(409).json({
-        success: false,
-        error: 'System is already initialized. Bootstrap is locked.',
-      });
-      return;
-    }
-
     const {
       name,
       ein,
@@ -345,57 +337,77 @@ authRouter.post('/bootstrap/company', async (req: Request, res: Response) => {
       ownerTaxBracket,
       stateFilingFrequency,
       payFrequency,
-    } = req.body;
+    } = req.body ?? {};
 
-    if (!name || !ein) {
+    const finalName = String(name || '').trim();
+    const finalEin = String(ein || '').trim();
+    const finalState = String(state || 'PA').trim().toUpperCase();
+    const finalZip = String(zip || '').trim();
+    const finalFilingFreq = String(stateFilingFrequency || 'MONTHLY').trim().toUpperCase();
+    const finalPayFreq = String(payFrequency || 'BI_WEEKLY').trim().toUpperCase();
+
+    if (!finalName || !isValidEin(finalEin)) {
       res.status(400).json({
         success: false,
-        error: 'Company legal name and EIN are required.',
+        error: 'Company legal name and a valid 9-digit Federal EIN (XX-XXXXXXX) are required.',
       });
       return;
     }
-
-    const cleanOwnerEmail = normalizeEmail(ownerEmail || '');
-
-    // Upsert first company
-    const existing = await prisma.company.findFirst();
-    let company;
-    if (existing) {
-      company = await prisma.company.update({
-        where: { id: existing.id },
-        data: {
-          name: name.trim(),
-          ein: ein.trim(),
-          stateTaxId: (stateTaxId || '').trim(),
-          address: (address || '').trim(),
-          city: (city || '').trim(),
-          state: (state || 'PA').trim(),
-          zip: (zip || '').trim(),
-          ownerName: (ownerName || '').trim(),
-          ownerEmail: cleanOwnerEmail,
-          ownerTaxBracket: typeof ownerTaxBracket === 'number' ? ownerTaxBracket : 24.0,
-          stateFilingFrequency: stateFilingFrequency || 'MONTHLY',
-          payFrequency: payFrequency || 'BI_WEEKLY',
-        },
-      });
-    } else {
-      company = await prisma.company.create({
-        data: {
-          name: name.trim(),
-          ein: ein.trim(),
-          stateTaxId: (stateTaxId || '').trim(),
-          address: (address || '').trim(),
-          city: (city || '').trim(),
-          state: (state || 'PA').trim(),
-          zip: (zip || '').trim(),
-          ownerName: (ownerName || '').trim(),
-          ownerEmail: cleanOwnerEmail,
-          ownerTaxBracket: typeof ownerTaxBracket === 'number' ? ownerTaxBracket : 24.0,
-          stateFilingFrequency: stateFilingFrequency || 'MONTHLY',
-          payFrequency: payFrequency || 'BI_WEEKLY',
-        },
-      });
+    const cleanOwnerEmail = normalizeEmail(String(ownerEmail || ''));
+    if (cleanOwnerEmail && !isValidEmail(cleanOwnerEmail)) {
+      res.status(400).json({ success: false, error: 'Please enter a valid owner email address.' });
+      return;
     }
+    if (!isValidStateCode(finalState)) {
+      res.status(400).json({ success: false, error: 'State must be a valid 2-letter US state code.' });
+      return;
+    }
+    if (finalZip && !isValidZipCode(finalZip)) {
+      res.status(400).json({ success: false, error: 'ZIP code must be 5 digits or ZIP+4.' });
+      return;
+    }
+    if (!ALLOWED_FILING_FREQUENCIES.has(finalFilingFreq)) {
+      res.status(400).json({ success: false, error: 'Invalid stateFilingFrequency value.' });
+      return;
+    }
+    if (!ALLOWED_PAY_FREQUENCIES.has(finalPayFreq)) {
+      res.status(400).json({ success: false, error: 'Invalid payFrequency value.' });
+      return;
+    }
+    let bracketVal = 24.0;
+    if (ownerTaxBracket !== undefined && ownerTaxBracket !== null) {
+      if (typeof ownerTaxBracket !== 'number' || !Number.isFinite(ownerTaxBracket) || ownerTaxBracket < 0 || ownerTaxBracket > 100) {
+        res.status(400).json({ success: false, error: 'ownerTaxBracket must be a finite number between 0 and 100.' });
+        return;
+      }
+      bracketVal = ownerTaxBracket;
+    }
+
+    const company = await prisma.$transaction(async (tx) => {
+      const txUserCount = await tx.user.count();
+      if (txUserCount > 0) {
+        throw new Error('ALREADY_INITIALIZED');
+      }
+
+      const existing = await tx.company.findFirst();
+      const companyData = {
+        name: finalName,
+        ein: finalEin,
+        stateTaxId: String(stateTaxId || '').trim(),
+        address: String(address || '').trim(),
+        city: String(city || '').trim(),
+        state: finalState,
+        zip: finalZip,
+        ownerName: String(ownerName || '').trim(),
+        ownerEmail: cleanOwnerEmail,
+        ownerTaxBracket: bracketVal,
+        stateFilingFrequency: finalFilingFreq,
+        payFrequency: finalPayFreq,
+      };
+      return existing
+        ? tx.company.update({ where: { id: existing.id }, data: companyData })
+        : tx.company.create({ data: companyData });
+    });
 
     res.json({
       success: true,
@@ -403,80 +415,76 @@ authRouter.post('/bootstrap/company', async (req: Request, res: Response) => {
       companyName: company.name,
       defaultOwnerEmail: company.ownerEmail,
     });
-  } catch (err: any) {
-    console.error('Error during company bootstrap:', err);
-    res.status(500).json({ success: false, error: err.message });
+  } catch (err: unknown) {
+    if (err instanceof Error && err.message === 'ALREADY_INITIALIZED') {
+      res.status(409).json({ success: false, error: 'System is already initialized. Bootstrap is locked.' });
+      return;
+    }
+    sendSafeError(res, 500, 'Unable to configure company during bootstrap.', err, 'bootstrap-company');
   }
 });
 
 /**
  * POST /api/auth/bootstrap/owner
- * Step 2 of bootstrap: create the primary owner account and membership.
+ * Legacy step 2 of bootstrap — guarded transactionally, rate-limited, validates email & active rules.
  */
-authRouter.post('/bootstrap/owner', async (req: Request, res: Response) => {
+authRouter.post('/bootstrap/owner', bootstrapLimiter, async (req: Request, res: Response) => {
   try {
-    const userCount = await prisma.user.count();
-    if (userCount > 0) {
-      res.status(409).json({
-        success: false,
-        error: 'System is already initialized. Bootstrap is locked.',
-      });
-      return;
-    }
-
-    const { companyId, email, password, confirmPassword, displayName } = req.body;
+    const { companyId, email, password, confirmPassword, displayName } = req.body ?? {};
 
     if (!email || !password) {
       res.status(400).json({ success: false, error: 'Email and password are required.' });
       return;
     }
-
-    if (password.length < 8) {
+    const cleanEmail = normalizeEmail(String(email));
+    if (!isValidEmail(cleanEmail)) {
+      res.status(400).json({ success: false, error: 'A valid owner email address is required.' });
+      return;
+    }
+    if (typeof password !== 'string' || password.length < 8) {
       res.status(400).json({ success: false, error: 'Password must be at least 8 characters long.' });
       return;
     }
-
-    if (confirmPassword && password !== confirmPassword) {
+    if (confirmPassword !== undefined && password !== confirmPassword) {
       res.status(400).json({ success: false, error: 'Passwords do not match.' });
       return;
     }
 
-    const cleanEmail = normalizeEmail(email);
-
-    // Target company
-    let targetCompany = null;
-    if (companyId) {
-      targetCompany = await prisma.company.findUnique({ where: { id: companyId } });
-    }
-    if (!targetCompany) {
-      targetCompany = await prisma.company.findFirst();
-    }
-
-    if (!targetCompany) {
+    const activeRuleCount = await prisma.taxRuleVersion.count({ where: { status: 'ACTIVE' } });
+    if (activeRuleCount === 0) {
       res.status(400).json({
         success: false,
-        error: 'Please register your company in Step 1 before creating the owner account.',
+        error: 'Owner creation blocked: No active regulatory tax rules ingested.',
       });
       return;
     }
 
     const passwordHash = await hashPassword(password);
 
-    // Create user, credential, and owner membership in transaction
     const result = await prisma.$transaction(async (tx) => {
+      const txUserCount = await tx.user.count();
+      if (txUserCount > 0) {
+        throw new Error('ALREADY_INITIALIZED');
+      }
+
+      const targetCompany = companyId
+        ? await tx.company.findUnique({ where: { id: String(companyId) } })
+        : await tx.company.findFirst();
+
+      if (!targetCompany) {
+        throw new Error('COMPANY_MISSING');
+      }
+
       const newUser = await tx.user.create({
         data: {
           email: cleanEmail,
-          displayName: displayName?.trim() || targetCompany?.ownerName || 'Managing Owner',
+          displayName: String(displayName || '').trim() || targetCompany.ownerName || 'Managing Owner',
           isActive: true,
         },
       });
 
       await tx.passwordCredential.create({
-        data: {
-          userId: newUser.id,
-          passwordHash,
-        },
+        data: { userId: newUser.id, passwordHash },
       });
 
       const membership = await tx.companyMembership.create({
@@ -492,7 +500,6 @@ authRouter.post('/bootstrap/owner', async (req: Request, res: Response) => {
       return { user: newUser, membership };
     });
 
-    // Create initial session
     const { opaqueToken, expiresAt } = await createSession(result.user.id);
     setSessionCookie(res, opaqueToken, expiresAt);
 
@@ -510,27 +517,34 @@ authRouter.post('/bootstrap/owner', async (req: Request, res: Response) => {
         status: result.membership.status,
       },
     });
-  } catch (err: any) {
-    console.error('Error during owner bootstrap:', err);
-    res.status(500).json({ success: false, error: err.message });
+  } catch (err: unknown) {
+    if (err instanceof Error && err.message === 'ALREADY_INITIALIZED') {
+      res.status(409).json({ success: false, error: 'System is already initialized. Bootstrap is locked.' });
+      return;
+    }
+    if (err instanceof Error && err.message === 'COMPANY_MISSING') {
+      res.status(400).json({
+        success: false,
+        error: 'Please register your company in Step 1 before creating the owner account.',
+      });
+      return;
+    }
+    sendSafeError(res, 500, 'Unable to create owner account during bootstrap.', err, 'bootstrap-owner');
   }
 });
 
 /**
  * POST /api/auth/login
- * Standard email & password authentication.
  */
 authRouter.post('/login', loginLimiter, async (req: Request, res: Response) => {
   try {
-    const { email, password } = req.body;
-
-    if (!email || !password) {
+    const { email, password } = req.body ?? {};
+    if (!email || !password || typeof email !== 'string' || typeof password !== 'string') {
       res.status(400).json({ success: false, error: 'Email and password are required.' });
       return;
     }
 
     const cleanEmail = normalizeEmail(email);
-
     const user = await prisma.user.findUnique({
       where: { email: cleanEmail },
       include: {
@@ -543,14 +557,9 @@ authRouter.post('/login', loginLimiter, async (req: Request, res: Response) => {
     });
 
     if (!user || !user.credential || !user.isActive) {
-      if (process.env.NODE_ENV !== 'production') {
-        if (!user) console.warn(`[Auth Login] Failed: User "${cleanEmail}" not found in database.`);
-        else if (!user.isActive) console.warn(`[Auth Login] Failed: User "${cleanEmail}" is deactivated.`);
-        else if (!user.credential) console.warn(`[Auth Login] Failed: User "${cleanEmail}" has no password credential set up (invited employee).`);
-      }
       res.status(401).json({
         success: false,
-        error: !user || user.credential ? 'Invalid email or password.' : 'This account has not set a password yet. Please check your invitation link or contact the company owner.',
+        error: 'Invalid email or password.',
         code: 'INVALID_CREDENTIALS',
       });
       return;
@@ -558,9 +567,6 @@ authRouter.post('/login', loginLimiter, async (req: Request, res: Response) => {
 
     const isMatch = await verifyPassword(password, user.credential.passwordHash);
     if (!isMatch) {
-      if (process.env.NODE_ENV !== 'production') {
-        console.warn(`[Auth Login] Failed: Password does not match for user "${cleanEmail}".`);
-      }
       res.status(401).json({
         success: false,
         error: 'Invalid email or password.',
@@ -573,7 +579,6 @@ authRouter.post('/login', loginLimiter, async (req: Request, res: Response) => {
     setSessionCookie(res, opaqueToken, expiresAt);
 
     const activeMembership = user.memberships[0] || null;
-
     res.json({
       success: true,
       user: {
@@ -591,15 +596,13 @@ authRouter.post('/login', loginLimiter, async (req: Request, res: Response) => {
         : null,
       expiresAt,
     });
-  } catch (err: any) {
-    console.error('Login error:', err);
-    res.status(500).json({ success: false, error: 'Authentication service error' });
+  } catch (err: unknown) {
+    sendSafeError(res, 500, 'Authentication service error.', err, 'login');
   }
 });
 
 /**
  * POST /api/auth/logout
- * Terminates the active session and clears the cookie.
  */
 authRouter.post('/logout', async (req: Request, res: Response) => {
   try {
@@ -609,8 +612,8 @@ authRouter.post('/logout', async (req: Request, res: Response) => {
     }
     clearSessionCookie(res);
     res.json({ success: true, message: 'Signed out successfully.' });
-  } catch (err: any) {
-    console.error('Logout error:', err);
+  } catch (err: unknown) {
+    console.error('[auth:logout]', err instanceof Error ? err.message : 'unknown error');
     clearSessionCookie(res);
     res.json({ success: true });
   }
@@ -618,18 +621,25 @@ authRouter.post('/logout', async (req: Request, res: Response) => {
 
 /**
  * GET /api/auth/me
- * Hydrates the current user and active membership from the session cookie.
+ * Strictly scopes employeeProfile lookup to req.membership.companyId.
  */
 authRouter.get('/me', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const employeeRecord = req.user?.email
-      ? await prisma.employee.findFirst({
-          where: { email: { equals: req.user.email, mode: 'insensitive' } },
-          select: { id: true, firstName: true, lastName: true, isActive: true, email: true },
-        })
-      : null;
+    const companyId = req.membership?.companyId;
+    const employeeRecord =
+      req.user?.email && companyId
+        ? await prisma.employee.findFirst({
+            where: {
+              companyId,
+              email: { equals: req.user.email, mode: 'insensitive' },
+            },
+            select: { id: true, firstName: true, lastName: true, isActive: true, email: true },
+          })
+        : null;
 
-    const isReadOnly = req.membership?.role === 'EMPLOYEE' && (req.membership?.status === 'DEACTIVATED' || employeeRecord?.isActive === false);
+    const isReadOnly =
+      req.membership?.role === 'EMPLOYEE' &&
+      (req.membership?.status === 'DEACTIVATED' || employeeRecord?.isActive === false);
 
     res.json({
       success: true,
@@ -639,66 +649,60 @@ authRouter.get('/me', requireAuth, async (req: AuthenticatedRequest, res: Respon
       employeeProfile: employeeRecord,
       isReadOnly,
     });
-  } catch (err: any) {
-    res.status(500).json({ success: false, error: err.message });
+  } catch (err: unknown) {
+    sendSafeError(res, 500, 'Unable to load current user session.', err, 'me');
   }
 });
 
 /**
  * POST /api/auth/reset-request
- * Generates a password reset token and sends an email.
  */
 authRouter.post('/reset-request', resetLimiter, async (req: Request, res: Response) => {
-  try {
-    const { email } = req.body;
-    const genericSuccess = {
-      success: true,
-      message: 'If an account exists with this email, instructions to reset your password have been sent.',
-    };
+  const genericSuccess = {
+    success: true,
+    message: 'If an account exists with this email, instructions to reset your password have been sent.',
+  };
 
-    if (!email) {
+  try {
+    const { email } = req.body ?? {};
+    if (!email || typeof email !== 'string') {
       res.json(genericSuccess);
       return;
     }
 
     const cleanEmail = normalizeEmail(email);
-
-    const user = await prisma.user.findUnique({
-      where: { email: cleanEmail },
-    });
-
-    if (!user || !user.isActive) {
-      if (process.env.NODE_ENV !== 'production') {
-        console.warn(`[TaxShield Auth] Reset requested for non-existent or inactive user: "${cleanEmail}"`);
-      }
+    if (!isValidEmail(cleanEmail)) {
       res.json(genericSuccess);
       return;
     }
 
-    // Invalidate existing active reset tokens for this user
+    const user = await prisma.user.findUnique({ where: { email: cleanEmail } });
+    if (!user || !user.isActive) {
+      res.json(genericSuccess);
+      return;
+    }
+
+    // Invalidate existing password-reset tokens only (never wipe active invite tokens)
     await prisma.passwordResetToken.deleteMany({
-      where: { userId: user.id },
+      where: { userId: user.id, purpose: 'PASSWORD_RESET' },
     });
 
     const rawToken = generateOpaqueToken();
     const tokenHash = hashToken(rawToken);
-    const expiresAt = new Date(Date.now() + 60 * 60 * 1000); // 1 hour
+    const expiresAt = new Date(Date.now() + 60 * 60 * 1000);
 
     await prisma.passwordResetToken.create({
       data: {
         userId: user.id,
+        purpose: 'PASSWORD_RESET',
         tokenHash,
         expiresAt,
       },
     });
 
-    const origin = req.headers.origin || `http://localhost:${process.env.PORT || 3000}`;
-    const resetUrl = `${origin}?token=${rawToken}&action=reset`;
-
-    if (process.env.NODE_ENV !== 'production') {
-      console.log(`[TaxShield Auth] Reset token generated for "${user.email}".`);
-      console.log(`[TaxShield Auth] Reset Link: ${resetUrl}`);
-    }
+    const resetUrl = `${resolveTrustedBaseUrl()}?token=${encodeURIComponent(rawToken)}&action=reset`;
+    const safeEmail = escapeHtml(user.email);
+    const safeResetUrl = escapeHtml(resetUrl);
 
     const emailProvider = getEmailProvider();
     await emailProvider.send({
@@ -709,9 +713,9 @@ authRouter.post('/reset-request', resetLimiter, async (req: Request, res: Respon
         <div style="font-family: sans-serif; max-width: 500px; margin: auto; padding: 20px; border: 1px solid #e2e8f0; border-radius: 8px;">
           <h2 style="color: #0f172a;">TaxShield Ledger</h2>
           <p>Hello,</p>
-          <p>A request was made to reset the password for your account (<strong>${user.email}</strong>).</p>
+          <p>A request was made to reset the password for your account (<strong>${safeEmail}</strong>).</p>
           <p style="margin: 24px 0;">
-            <a href="${resetUrl}" style="background-color: #059669; color: white; padding: 10px 20px; border-radius: 6px; text-decoration: none; font-weight: bold;">
+            <a href="${safeResetUrl}" style="background-color: #059669; color: white; padding: 10px 20px; border-radius: 6px; text-decoration: none; font-weight: bold;">
               Reset Password
             </a>
           </p>
@@ -721,34 +725,28 @@ authRouter.post('/reset-request', resetLimiter, async (req: Request, res: Respon
     });
 
     res.json(genericSuccess);
-  } catch (err: any) {
-    console.error('Password reset request error:', err);
-    res.json({
-      success: true,
-      message: 'If an account exists with this email, instructions to reset your password have been sent.',
-    });
+  } catch (err: unknown) {
+    console.error('[auth:reset-request]', err instanceof Error ? err.message : 'unknown error');
+    res.json(genericSuccess);
   }
 });
 
 /**
  * POST /api/auth/reset-confirm
- * Sets a new password using a valid single-use reset token.
+ * Enforces purpose='PASSWORD_RESET' and atomic single-use token claim.
  */
-authRouter.post('/reset-confirm', async (req: Request, res: Response) => {
+authRouter.post('/reset-confirm', resetLimiter, async (req: Request, res: Response) => {
   try {
-    const { token, newPassword, confirmPassword } = req.body;
-
-    if (!token || !newPassword) {
+    const { token, newPassword, confirmPassword } = req.body ?? {};
+    if (!token || typeof token !== 'string' || !newPassword || typeof newPassword !== 'string') {
       res.status(400).json({ success: false, error: 'Token and new password are required.' });
       return;
     }
-
     if (newPassword.length < 8) {
       res.status(400).json({ success: false, error: 'Password must be at least 8 characters long.' });
       return;
     }
-
-    if (confirmPassword && newPassword !== confirmPassword) {
+    if (confirmPassword !== undefined && newPassword !== confirmPassword) {
       res.status(400).json({ success: false, error: 'Passwords do not match.' });
       return;
     }
@@ -759,7 +757,13 @@ authRouter.post('/reset-confirm', async (req: Request, res: Response) => {
       include: { user: true },
     });
 
-    if (!resetRecord || resetRecord.usedAt || resetRecord.expiresAt.getTime() <= Date.now()) {
+    const now = new Date();
+    if (
+      !resetRecord ||
+      resetRecord.purpose !== 'PASSWORD_RESET' ||
+      resetRecord.usedAt ||
+      resetRecord.expiresAt.getTime() <= now.getTime()
+    ) {
       res.status(400).json({
         success: false,
         error: 'Invalid or expired password reset link. Please request a new one.',
@@ -770,19 +774,27 @@ authRouter.post('/reset-confirm', async (req: Request, res: Response) => {
 
     const passwordHash = await hashPassword(newPassword);
 
-    await prisma.$transaction([
-      prisma.passwordCredential.upsert({
+    await prisma.$transaction(async (tx) => {
+      const claim = await tx.passwordResetToken.updateMany({
+        where: {
+          id: resetRecord.id,
+          purpose: 'PASSWORD_RESET',
+          usedAt: null,
+          expiresAt: { gt: now },
+        },
+        data: { usedAt: now },
+      });
+      if (claim.count !== 1) {
+        throw new Error('TOKEN_ALREADY_USED');
+      }
+
+      await tx.passwordCredential.upsert({
         where: { userId: resetRecord.userId },
         update: { passwordHash },
         create: { userId: resetRecord.userId, passwordHash },
-      }),
-      prisma.passwordResetToken.update({
-        where: { id: resetRecord.id },
-        data: { usedAt: new Date() },
-      }),
-    ]);
+      });
+    });
 
-    // Invalidate all active sessions for security
     await revokeAllUserSessions(resetRecord.userId);
     clearSessionCookie(res);
 
@@ -791,50 +803,56 @@ authRouter.post('/reset-confirm', async (req: Request, res: Response) => {
       email: resetRecord.user.email,
       message: 'Password successfully updated. Please sign in with your new credentials.',
     });
-  } catch (err: any) {
-    console.error('Password reset confirm error:', err);
-    res.status(500).json({ success: false, error: err.message });
+  } catch (err: unknown) {
+    if (err instanceof Error && err.message === 'TOKEN_ALREADY_USED') {
+      res.status(400).json({
+        success: false,
+        error: 'Invalid or expired password reset link. Please request a new one.',
+        code: 'TOKEN_INVALID',
+      });
+      return;
+    }
+    sendSafeError(res, 500, 'Unable to reset password.', err, 'reset-confirm');
   }
 });
 
 /**
  * POST /api/auth/invite
- * Owner invites an employee into the company.
+ * Never mutates an existing user's global displayName before acceptance.
+ * Stores purpose='INVITE', companyId, and invitedDisplayName on token record.
  */
 authRouter.post('/invite', requireAuth, requireOwner, inviteLimiter, async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const { email, displayName } = req.body;
-
-    if (!email) {
+    const { email, displayName } = req.body ?? {};
+    if (!email || typeof email !== 'string') {
       res.status(400).json({ success: false, error: 'Employee email address is required.' });
       return;
     }
 
     const cleanEmail = normalizeEmail(email);
+    if (!isValidEmail(cleanEmail)) {
+      res.status(400).json({ success: false, error: 'Please enter a valid email address.' });
+      return;
+    }
     const companyId = req.membership?.companyId;
-
     if (!companyId) {
       res.status(400).json({ success: false, error: 'No active company context found.' });
       return;
     }
+
+    const cleanDisplayName = typeof displayName === 'string' && displayName.trim() ? displayName.trim().slice(0, 120) : null;
 
     let user = await prisma.user.findUnique({ where: { email: cleanEmail } });
     if (!user) {
       user = await prisma.user.create({
         data: {
           email: cleanEmail,
-          displayName: displayName?.trim() || null,
+          displayName: cleanDisplayName,
           isActive: true,
         },
       });
-    } else if (displayName?.trim() && (!user.displayName || user.displayName !== displayName.trim())) {
-      user = await prisma.user.update({
-        where: { id: user.id },
-        data: { displayName: displayName.trim() },
-      });
     }
 
-    // Check if membership exists
     let membership = await prisma.companyMembership.findUnique({
       where: {
         userId_companyId: {
@@ -864,7 +882,6 @@ authRouter.post('/invite', requireAuth, requireOwner, inviteLimiter, async (req:
       });
     }
 
-    // Generate invite token with 7-day validity
     const rawToken = generateOpaqueToken();
     const tokenHash = hashToken(rawToken);
     const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
@@ -872,28 +889,32 @@ authRouter.post('/invite', requireAuth, requireOwner, inviteLimiter, async (req:
     await prisma.passwordResetToken.create({
       data: {
         userId: user.id,
+        purpose: 'INVITE',
+        companyId,
+        invitedDisplayName: cleanDisplayName,
         tokenHash,
         expiresAt,
       },
     });
 
-    const origin = req.headers.origin || `http://localhost:${process.env.PORT || 3000}`;
-    const inviteUrl = `${origin}?token=${rawToken}&action=invite`;
-
+    const inviteUrl = `${resolveTrustedBaseUrl()}?token=${encodeURIComponent(rawToken)}&action=invite`;
     const company = await prisma.company.findUnique({ where: { id: companyId } });
+    const companyName = company?.name || 'TaxShield Ledger';
+    const safeCompanyName = escapeHtml(companyName);
+    const safeInviteUrl = escapeHtml(inviteUrl);
     const emailProvider = getEmailProvider();
 
     await emailProvider.send({
       to: cleanEmail,
-      subject: `Invitation to join ${company?.name || 'TaxShield Ledger'}`,
-      textBody: `Hello,\n\nYou have been invited by ${req.user?.displayName || 'the Managing Owner'} to join ${company?.name || 'TaxShield Ledger'} as an Employee.\n\nClick the link below to set your account password and join:\n${inviteUrl}\n\nThis invitation is valid for 7 days.`,
+      subject: `Invitation to join ${companyName}`,
+      textBody: `Hello,\n\nYou have been invited by ${req.user?.displayName || 'the Managing Owner'} to join ${companyName} as an Employee.\n\nClick the link below to set your account password and join:\n${inviteUrl}\n\nThis invitation is valid for 7 days.`,
       htmlBody: `
         <div style="font-family: sans-serif; max-width: 500px; margin: auto; padding: 20px; border: 1px solid #e2e8f0; border-radius: 8px;">
-          <h2 style="color: #0f172a;">${company?.name || 'TaxShield Ledger'}</h2>
+          <h2 style="color: #0f172a;">${safeCompanyName}</h2>
           <p>Hello,</p>
-          <p>You have been invited to join <strong>${company?.name || 'TaxShield Ledger'}</strong> as an employee.</p>
+          <p>You have been invited to join <strong>${safeCompanyName}</strong> as an employee.</p>
           <p style="margin: 24px 0;">
-            <a href="${inviteUrl}" style="background-color: #059669; color: white; padding: 10px 20px; border-radius: 6px; text-decoration: none; font-weight: bold;">
+            <a href="${safeInviteUrl}" style="background-color: #059669; color: white; padding: 10px 20px; border-radius: 6px; text-decoration: none; font-weight: bold;">
               Accept Invitation & Set Password
             </a>
           </p>
@@ -906,21 +927,18 @@ authRouter.post('/invite', requireAuth, requireOwner, inviteLimiter, async (req:
       success: true,
       message: `Invitation successfully sent to ${cleanEmail}.`,
     });
-  } catch (err: any) {
-    console.error('Error inviting employee:', err);
-    res.status(500).json({ success: false, error: err.message });
+  } catch (err: unknown) {
+    sendSafeError(res, 500, 'Unable to send employee invitation.', err, 'invite');
   }
 });
 
 /**
  * GET /api/auth/invitation-details
- * Fetches invitation metadata (email, employee name, company name, existing account flag).
- * Returns zero user details if token is expired, invalid, or already used.
+ * Enforces purpose='INVITE' and scopes metadata to token's companyId.
  */
-authRouter.get('/invitation-details', async (req: Request, res: Response) => {
+authRouter.get('/invitation-details', inviteLimiter, async (req: Request, res: Response) => {
   try {
     const { token } = req.query;
-
     if (!token || typeof token !== 'string') {
       res.status(400).json({ success: false, error: 'Invitation token is required.' });
       return;
@@ -934,16 +952,19 @@ authRouter.get('/invitation-details', async (req: Request, res: Response) => {
           include: {
             credential: true,
             memberships: {
-              include: {
-                company: true,
-              },
+              include: { company: true },
             },
           },
         },
       },
     });
 
-    if (!resetRecord || resetRecord.usedAt || resetRecord.expiresAt.getTime() <= Date.now()) {
+    if (
+      !resetRecord ||
+      resetRecord.purpose !== 'INVITE' ||
+      resetRecord.usedAt ||
+      resetRecord.expiresAt.getTime() <= Date.now()
+    ) {
       res.status(400).json({
         success: false,
         error: 'This invitation link has expired or has already been used. Please contact your company administrator.',
@@ -952,23 +973,28 @@ authRouter.get('/invitation-details', async (req: Request, res: Response) => {
       return;
     }
 
-    const invitedMembership = resetRecord.user.memberships?.find((m) => m.status === 'INVITED');
+    const invitedMembership = resetRecord.user.memberships?.find((m) =>
+      resetRecord.companyId ? m.companyId === resetRecord.companyId && m.status === 'INVITED' : m.status === 'INVITED'
+    );
 
-    const employeeRecord = await prisma.employee.findFirst({
-      where: {
-        email: { equals: resetRecord.user.email, mode: 'insensitive' },
-        ...(invitedMembership?.companyId ? { companyId: invitedMembership.companyId } : {}),
-      },
-      select: { firstName: true, lastName: true },
-    });
+    const scopedCompanyId = resetRecord.companyId || invitedMembership?.companyId;
+    const employeeRecord = scopedCompanyId
+      ? await prisma.employee.findFirst({
+          where: {
+            companyId: scopedCompanyId,
+            email: { equals: resetRecord.user.email, mode: 'insensitive' },
+          },
+          select: { firstName: true, lastName: true },
+        })
+      : null;
 
     const displayName = (
       employeeRecord
         ? `${employeeRecord.firstName || ''} ${employeeRecord.lastName || ''}`.trim()
-        : (resetRecord.user.displayName || '')
+        : resetRecord.invitedDisplayName || resetRecord.user.displayName || ''
     ).trim();
 
-    const companyName = invitedMembership?.company?.name || resetRecord.user.memberships?.[0]?.company?.name || 'TaxShield Ledger';
+    const companyName = invitedMembership?.company?.name || 'TaxShield Ledger';
     const hasExistingAccount = Boolean(resetRecord.user.credential?.passwordHash);
 
     res.json({
@@ -978,20 +1004,19 @@ authRouter.get('/invitation-details', async (req: Request, res: Response) => {
       companyName,
       hasExistingAccount,
     });
-  } catch (err: any) {
-    res.status(500).json({ success: false, error: err.message });
+  } catch (err: unknown) {
+    sendSafeError(res, 500, 'Unable to verify invitation details.', err, 'invitation-details');
   }
 });
 
 /**
  * POST /api/auth/accept-invite
- * Invited user sets password (or verifies existing password if already registered) and activates membership.
+ * Enforces purpose='INVITE', atomic token claim, and activates ONLY the invited company membership.
  */
-authRouter.post('/accept-invite', async (req: Request, res: Response) => {
+authRouter.post('/accept-invite', inviteLimiter, async (req: Request, res: Response) => {
   try {
-    const { token, password, confirmPassword, displayName } = req.body;
-
-    if (!token || !password) {
+    const { token, password, confirmPassword, displayName } = req.body ?? {};
+    if (!token || typeof token !== 'string' || !password || typeof password !== 'string') {
       res.status(400).json({ success: false, error: 'Token and password are required.' });
       return;
     }
@@ -1009,7 +1034,14 @@ authRouter.post('/accept-invite', async (req: Request, res: Response) => {
       },
     });
 
-    if (!resetRecord || resetRecord.usedAt || resetRecord.expiresAt.getTime() <= Date.now()) {
+    const now = new Date();
+    if (
+      !resetRecord ||
+      resetRecord.purpose !== 'INVITE' ||
+      !resetRecord.companyId ||
+      resetRecord.usedAt ||
+      resetRecord.expiresAt.getTime() <= now.getTime()
+    ) {
       res.status(400).json({
         success: false,
         error: 'This invitation link has expired or has already been used. Please request a new invitation.',
@@ -1018,10 +1050,11 @@ authRouter.post('/accept-invite', async (req: Request, res: Response) => {
       return;
     }
 
+    const targetCompanyId = resetRecord.companyId;
     const hasExistingAccount = Boolean(resetRecord.user.credential?.passwordHash);
+    const cleanDisplayName = typeof displayName === 'string' && displayName.trim() ? displayName.trim().slice(0, 120) : undefined;
 
     if (hasExistingAccount) {
-      // Existing user: authenticate with their current account password
       const isMatch = await verifyPassword(password, resetRecord.user.credential!.passwordHash);
       if (!isMatch) {
         res.status(401).json({
@@ -1031,80 +1064,82 @@ authRouter.post('/accept-invite', async (req: Request, res: Response) => {
         return;
       }
 
-      await prisma.$transaction([
-        prisma.user.update({
-          where: { id: resetRecord.userId },
-          data: {
-            displayName: displayName?.trim() || resetRecord.user.displayName,
-            isActive: true,
-          },
-        }),
-        prisma.companyMembership.updateMany({
+      await prisma.$transaction(async (tx) => {
+        const claim = await tx.passwordResetToken.updateMany({
+          where: { id: resetRecord.id, purpose: 'INVITE', usedAt: null, expiresAt: { gt: now } },
+          data: { usedAt: now },
+        });
+        if (claim.count !== 1) throw new Error('TOKEN_ALREADY_USED');
+
+        if (cleanDisplayName && !resetRecord.user.displayName) {
+          await tx.user.update({
+            where: { id: resetRecord.userId },
+            data: { displayName: cleanDisplayName, isActive: true },
+          });
+        } else if (!resetRecord.user.isActive) {
+          await tx.user.update({
+            where: { id: resetRecord.userId },
+            data: { isActive: true },
+          });
+        }
+
+        await tx.companyMembership.updateMany({
           where: {
             userId: resetRecord.userId,
+            companyId: targetCompanyId,
             status: 'INVITED',
           },
-          data: {
-            status: 'ACTIVE',
-            acceptedAt: new Date(),
-          },
-        }),
-        prisma.passwordResetToken.update({
-          where: { id: resetRecord.id },
-          data: { usedAt: new Date() },
-        }),
-      ]);
+          data: { status: 'ACTIVE', acceptedAt: now },
+        });
+      });
     } else {
-      // New user: set password with confirmation check
       if (password.length < 8) {
         res.status(400).json({ success: false, error: 'Password must be at least 8 characters long.' });
         return;
       }
-
-      if (confirmPassword && password !== confirmPassword) {
+      if (confirmPassword !== undefined && password !== confirmPassword) {
         res.status(400).json({ success: false, error: 'Passwords do not match.' });
         return;
       }
 
       const passwordHash = await hashPassword(password);
+      await prisma.$transaction(async (tx) => {
+        const claim = await tx.passwordResetToken.updateMany({
+          where: { id: resetRecord.id, purpose: 'INVITE', usedAt: null, expiresAt: { gt: now } },
+          data: { usedAt: now },
+        });
+        if (claim.count !== 1) throw new Error('TOKEN_ALREADY_USED');
 
-      await prisma.$transaction([
-        prisma.passwordCredential.upsert({
+        await tx.passwordCredential.upsert({
           where: { userId: resetRecord.userId },
           update: { passwordHash },
           create: { userId: resetRecord.userId, passwordHash },
-        }),
-        prisma.user.update({
+        });
+
+        await tx.user.update({
           where: { id: resetRecord.userId },
           data: {
-            displayName: displayName?.trim() || resetRecord.user.displayName,
+            displayName: cleanDisplayName || resetRecord.invitedDisplayName || resetRecord.user.displayName,
             isActive: true,
           },
-        }),
-        prisma.companyMembership.updateMany({
+        });
+
+        await tx.companyMembership.updateMany({
           where: {
             userId: resetRecord.userId,
+            companyId: targetCompanyId,
             status: 'INVITED',
           },
-          data: {
-            status: 'ACTIVE',
-            acceptedAt: new Date(),
-          },
-        }),
-        prisma.passwordResetToken.update({
-          where: { id: resetRecord.id },
-          data: { usedAt: new Date() },
-        }),
-      ]);
+          data: { status: 'ACTIVE', acceptedAt: now },
+        });
+      });
     }
 
-    // Auto login
     const { opaqueToken, expiresAt } = await createSession(resetRecord.userId);
     setSessionCookie(res, opaqueToken, expiresAt);
 
     const activeMembership = await prisma.companyMembership.findFirst({
-      where: { userId: resetRecord.userId, status: 'ACTIVE' },
-      orderBy: { acceptedAt: 'desc' },
+      where: { userId: resetRecord.userId, companyId: targetCompanyId, status: 'ACTIVE' },
     });
 
     res.json({
@@ -1112,23 +1147,29 @@ authRouter.post('/accept-invite', async (req: Request, res: Response) => {
       user: {
         id: resetRecord.user.id,
         email: resetRecord.user.email,
-        displayName: displayName || resetRecord.user.displayName,
+        displayName: cleanDisplayName || resetRecord.user.displayName,
       },
       membership: activeMembership,
     });
-  } catch (err: any) {
-    console.error('Error accepting invitation:', err);
-    res.status(500).json({ success: false, error: err.message });
+  } catch (err: unknown) {
+    if (err instanceof Error && err.message === 'TOKEN_ALREADY_USED') {
+      res.status(400).json({
+        success: false,
+        error: 'This invitation link has expired or has already been used. Please request a new invitation.',
+        code: 'TOKEN_INVALID',
+      });
+      return;
+    }
+    sendSafeError(res, 500, 'Unable to accept invitation.', err, 'accept-invite');
   }
 });
 
 /**
  * POST /api/auth/update-credentials
- * Updates own account credentials (password and/or owner email).
  */
-authRouter.post('/update-credentials', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+authRouter.post('/update-credentials', requireAuth, credentialUpdateLimiter, async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const { currentPassword, newEmail, newPassword, confirmPassword, displayName } = req.body;
+    const { currentPassword, newEmail, newPassword, confirmPassword, displayName } = req.body ?? {};
     const userId = req.user?.id;
     const companyId = req.membership?.companyId;
 
@@ -1136,21 +1177,16 @@ authRouter.post('/update-credentials', requireAuth, async (req: AuthenticatedReq
       res.status(401).json({ success: false, error: 'Unauthorized request.' });
       return;
     }
-
-    if (!currentPassword) {
+    if (!currentPassword || typeof currentPassword !== 'string') {
       res.status(400).json({ success: false, error: 'Current password is required to update credentials.' });
       return;
     }
 
-    const cred = await prisma.passwordCredential.findUnique({
-      where: { userId },
-    });
-
+    const cred = await prisma.passwordCredential.findUnique({ where: { userId } });
     if (!cred) {
       res.status(400).json({ success: false, error: 'Account credentials not found.' });
       return;
     }
-
     const isMatch = await verifyPassword(currentPassword, cred.passwordHash);
     if (!isMatch) {
       res.status(401).json({ success: false, error: 'Current password does not match.' });
@@ -1160,13 +1196,13 @@ authRouter.post('/update-credentials', requireAuth, async (req: AuthenticatedReq
     let cleanNewEmail: string | null = null;
     const isOwner = req.membership?.role === 'OWNER';
 
-    if (newEmail && newEmail.trim() !== '') {
+    if (newEmail && typeof newEmail === 'string' && newEmail.trim() !== '') {
       if (!isOwner) {
         res.status(403).json({ success: false, error: 'Employee email addresses are managed by company administration.' });
         return;
       }
       cleanNewEmail = normalizeEmail(newEmail);
-      if (!cleanNewEmail.includes('@')) {
+      if (!isValidEmail(cleanNewEmail)) {
         res.status(400).json({ success: false, error: 'Please enter a valid email address.' });
         return;
       }
@@ -1180,30 +1216,31 @@ authRouter.post('/update-credentials', requireAuth, async (req: AuthenticatedReq
     }
 
     let newPasswordHash: string | null = null;
-    if (newPassword && newPassword.trim() !== '') {
+    if (newPassword && typeof newPassword === 'string' && newPassword.trim() !== '') {
       if (newPassword.length < 8) {
         res.status(400).json({ success: false, error: 'New password must be at least 8 characters long.' });
         return;
       }
-      if (confirmPassword && newPassword !== confirmPassword) {
+      if (confirmPassword !== undefined && newPassword !== confirmPassword) {
         res.status(400).json({ success: false, error: 'New passwords do not match.' });
         return;
       }
       newPasswordHash = await hashPassword(newPassword);
     }
 
-    if (!cleanNewEmail && !newPasswordHash && !displayName) {
+    const cleanDisplayName = typeof displayName === 'string' && displayName.trim() !== '' ? displayName.trim().slice(0, 120) : undefined;
+    if (!cleanNewEmail && !newPasswordHash && !cleanDisplayName) {
       res.status(400).json({ success: false, error: 'No new credential updates specified.' });
       return;
     }
 
     const updatedUser = await prisma.$transaction(async (tx) => {
-      const userUpdateData: any = {};
+      const userUpdateData: Record<string, unknown> = {};
       if (cleanNewEmail && cleanNewEmail !== req.user?.email) {
         userUpdateData.email = cleanNewEmail;
       }
-      if (displayName !== undefined && displayName.trim() !== '') {
-        userUpdateData.displayName = displayName.trim();
+      if (cleanDisplayName !== undefined) {
+        userUpdateData.displayName = cleanDisplayName;
       }
 
       let u = req.user!;
@@ -1219,19 +1256,6 @@ authRouter.post('/update-credentials', requireAuth, async (req: AuthenticatedReq
           where: { id: companyId },
           data: { ownerEmail: cleanNewEmail },
         });
-
-        await tx.auditLogEntry.create({
-          data: {
-            companyId,
-            action: 'UPDATE',
-            entityType: 'OWNER_CREDENTIALS_UPDATE',
-            entityId: userId,
-            actorId: userId,
-            previousState: { email: req.user?.email },
-            newState: { email: cleanNewEmail },
-            reason: `Owner updated User ID email to ${cleanNewEmail}`,
-          },
-        });
       }
 
       if (newPasswordHash) {
@@ -1239,23 +1263,40 @@ authRouter.post('/update-credentials', requireAuth, async (req: AuthenticatedReq
           where: { userId },
           data: { passwordHash: newPasswordHash },
         });
-
-        await tx.auditLogEntry.create({
-          data: {
-            companyId,
-            action: 'UPDATE',
-            entityType: 'PASSWORD_CHANGE',
-            entityId: userId,
-            actorId: userId,
-            previousState: { passwordUpdated: false },
-            newState: { passwordUpdated: true },
-            reason: `Account password rotated for ${cleanNewEmail || req.user?.email}`,
-          },
-        });
       }
 
       return u;
     });
+
+    if (cleanNewEmail && isOwner) {
+      await recordAuditLog({
+        companyId,
+        action: 'UPDATE',
+        entityType: 'OWNER_CREDENTIALS_UPDATE',
+        entityId: userId,
+        actorId: userId,
+        previousState: { emailMasked: maskEmail(req.user?.email) },
+        newState: { emailMasked: maskEmail(cleanNewEmail) },
+        reason: 'Owner updated account email address',
+      });
+    }
+
+    if (newPasswordHash) {
+      await recordAuditLog({
+        companyId,
+        action: 'UPDATE',
+        entityType: 'PASSWORD_CHANGE',
+        entityId: userId,
+        actorId: userId,
+        previousState: { passwordUpdated: false },
+        newState: { passwordUpdated: true },
+        reason: 'Account password rotated',
+      });
+
+      await revokeAllUserSessions(userId);
+      const { opaqueToken, expiresAt } = await createSession(userId);
+      setSessionCookie(res, opaqueToken, expiresAt);
+    }
 
     res.json({
       success: true,
@@ -1266,34 +1307,32 @@ authRouter.post('/update-credentials', requireAuth, async (req: AuthenticatedReq
         displayName: updatedUser.displayName,
       },
     });
-  } catch (err: any) {
-    console.error('Error updating credentials:', err);
-    res.status(500).json({ success: false, error: err.message });
+  } catch (err: unknown) {
+    sendSafeError(res, 500, 'Unable to update account credentials.', err, 'update-credentials');
   }
 });
 
 /**
  * POST /api/auth/trigger-staff-reset
- * Allows Owner to trigger an instant password reset for an employee.
  */
-authRouter.post('/trigger-staff-reset', requireAuth, requireOwner, async (req: AuthenticatedRequest, res: Response) => {
+authRouter.post('/trigger-staff-reset', requireAuth, requireOwner, staffResetLimiter, async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const { email } = req.body;
+    const { email } = req.body ?? {};
     const companyId = req.membership?.companyId;
-
-    if (!email || !companyId) {
+    if (!email || typeof email !== 'string' || !companyId) {
       res.status(400).json({ success: false, error: 'Employee email is required.' });
       return;
     }
 
     const cleanEmail = normalizeEmail(email);
+    if (!isValidEmail(cleanEmail)) {
+      res.status(400).json({ success: false, error: 'Please enter a valid employee email address.' });
+      return;
+    }
+
     const user = await prisma.user.findUnique({
       where: { email: cleanEmail },
-      include: {
-        memberships: {
-          where: { companyId },
-        },
-      },
+      include: { memberships: { where: { companyId } } },
     });
 
     if (!user || user.memberships.length === 0) {
@@ -1301,39 +1340,37 @@ authRouter.post('/trigger-staff-reset', requireAuth, requireOwner, async (req: A
       return;
     }
 
-    // Invalidate prior reset tokens
     await prisma.passwordResetToken.deleteMany({
-      where: { userId: user.id },
+      where: { userId: user.id, purpose: 'PASSWORD_RESET' },
     });
 
     const rawToken = generateOpaqueToken();
     const tokenHash = hashToken(rawToken);
-    const expiresAt = new Date(Date.now() + 60 * 60 * 1000); // 1 hour
+    const expiresAt = new Date(Date.now() + 60 * 60 * 1000);
 
     await prisma.passwordResetToken.create({
       data: {
         userId: user.id,
+        purpose: 'PASSWORD_RESET',
         tokenHash,
         expiresAt,
       },
     });
 
-    // Write audit trail
-    await prisma.auditLogEntry.create({
-      data: {
-        companyId,
-        action: 'UPDATE',
-        entityType: 'STAFF_PASSWORD_RESET',
-        entityId: user.id,
-        actorId: req.user!.id,
-        previousState: { email: cleanEmail },
-        newState: { resetTokenIssued: true, recipient: cleanEmail },
-        reason: `Owner triggered employee password reset email for ${cleanEmail}`,
-      },
+    await recordAuditLog({
+      companyId,
+      action: 'UPDATE',
+      entityType: 'STAFF_PASSWORD_RESET',
+      entityId: user.id,
+      actorId: req.user!.id,
+      previousState: { emailMasked: maskEmail(cleanEmail) },
+      newState: { resetTokenIssued: true },
+      reason: 'Owner triggered employee password reset email',
     });
 
-    const origin = req.headers.origin || `http://localhost:${process.env.PORT || 3000}`;
-    const resetUrl = `${origin}?token=${rawToken}&action=reset`;
+    const resetUrl = `${resolveTrustedBaseUrl()}?token=${encodeURIComponent(rawToken)}&action=reset`;
+    const safeEmail = escapeHtml(cleanEmail);
+    const safeResetUrl = escapeHtml(resetUrl);
 
     const emailProvider = getEmailProvider();
     await emailProvider.send({
@@ -1344,9 +1381,9 @@ authRouter.post('/trigger-staff-reset', requireAuth, requireOwner, async (req: A
         <div style="font-family: sans-serif; max-width: 500px; margin: auto; padding: 20px; border: 1px solid #e2e8f0; border-radius: 8px;">
           <h2 style="color: #0f172a;">TaxShield Ledger</h2>
           <p>Hello,</p>
-          <p>A password reset was initiated for your employee account (<strong>${cleanEmail}</strong>) by your company administrator.</p>
+          <p>A password reset was initiated for your employee account (<strong>${safeEmail}</strong>) by your company administrator.</p>
           <p style="margin: 24px 0;">
-            <a href="${resetUrl}" style="background-color: #059669; color: white; padding: 10px 20px; border-radius: 6px; text-decoration: none; font-weight: bold;">
+            <a href="${safeResetUrl}" style="background-color: #059669; color: white; padding: 10px 20px; border-radius: 6px; text-decoration: none; font-weight: bold;">
               Reset Employee Password
             </a>
           </p>
@@ -1359,8 +1396,7 @@ authRouter.post('/trigger-staff-reset', requireAuth, requireOwner, async (req: A
       success: true,
       message: `Password reset link dispatched to ${cleanEmail}.`,
     });
-  } catch (err: any) {
-    console.error('Error triggering staff reset:', err);
-    res.status(500).json({ success: false, error: err.message });
+  } catch (err: unknown) {
+    sendSafeError(res, 500, 'Unable to trigger staff password reset.', err, 'trigger-staff-reset');
   }
 });

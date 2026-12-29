@@ -18,6 +18,7 @@ import {
 import { MileageLog, TravelExpense, Employee, Organization } from '../types';
 import { validateIrs5PointMileage, getRecordYear, isFutureYear, isFutureDateString } from '../utils/taxEngine';
 import { resolveActiveRuleSync } from '../server/rules-engine/taxRulesEngine';
+import { escapeCsv, downloadFile } from '../server/services/exportService';
 
 interface MileageAndTravelViewProps {
   mileageLogs: MileageLog[];
@@ -181,28 +182,22 @@ export function MileageAndTravelView({
     const rows = filteredMileage.map(m => {
       const emp = employees.find(e => e.id === m.employeeId);
       return [
-        m.tripDate,
-        emp ? `${emp.firstName} ${emp.lastName}` : 'Owner',
-        `"${m.originLocation.replace(/"/g, '""')}"`,
-        `"${m.destinationLocation.replace(/"/g, '""')}"`,
-        `"${m.businessPurpose.replace(/"/g, '""')}"`,
-        m.startOdometer,
-        m.endOdometer,
-        m.calculatedMiles,
-        m.rateApplied,
-        m.mileageAllowance.toFixed(2),
-        m.status
+        escapeCsv(m.tripDate),
+        escapeCsv(emp ? `${emp.firstName} ${emp.lastName}` : 'Owner'),
+        escapeCsv(m.originLocation),
+        escapeCsv(m.destinationLocation),
+        escapeCsv(m.businessPurpose),
+        escapeCsv(m.startOdometer),
+        escapeCsv(m.endOdometer),
+        escapeCsv(m.calculatedMiles),
+        escapeCsv(m.rateApplied),
+        escapeCsv(m.mileageAllowance.toFixed(2)),
+        escapeCsv(m.status),
       ].join(',');
     });
 
-    const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows].join('\n');
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement('a');
-    link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `IRS_5Point_Mileage_Log_${org.name.replace(/\s+/g, '_')}_2026.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    const csvContent = [headers.join(','), ...rows].join('\n');
+    downloadFile(csvContent, `IRS_5Point_Mileage_Log_${org.name.replace(/\s+/g, '_')}_${activeTaxYear}.csv`, 'text/csv');
   };
 
   return (
@@ -265,7 +260,7 @@ export function MileageAndTravelView({
             onClick={() => setActiveSubTab('MILEAGE')}
             className={`px-3.5 py-2 text-xs font-semibold rounded-lg transition-all flex items-center gap-2 cursor-pointer ${
               activeSubTab === 'MILEAGE'
-                ? 'bg-emerald-600 text-slate-900 dark:text-white shadow-md shadow-emerald-700/20'
+                ? 'bg-emerald-700 text-white shadow-md shadow-emerald-700/20'
                 : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
             }`}
           >
@@ -278,7 +273,7 @@ export function MileageAndTravelView({
             onClick={() => setActiveSubTab('EXPENSES')}
             className={`px-3.5 py-2 text-xs font-semibold rounded-lg transition-all flex items-center gap-2 cursor-pointer ${
               activeSubTab === 'EXPENSES'
-                ? 'bg-emerald-600 text-slate-900 dark:text-white shadow-md shadow-emerald-700/20'
+                ? 'bg-emerald-700 text-white shadow-md shadow-emerald-700/20'
                 : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
             }`}
           >
@@ -310,7 +305,7 @@ export function MileageAndTravelView({
                 id="export-csv-btn"
                 onClick={exportMileageCSV}
                 className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 transition flex items-center gap-1.5 cursor-pointer shadow-sm"
-                title="Export IRS compliant spreadsheet"
+                title="Export mileage log CSV"
               >
                 <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
                 <span>Export CSV</span>
@@ -532,9 +527,8 @@ export function MileageAndTravelView({
       {/* Modal: Log 5-Point Trip */}
       {showTripModal && (
         <div className="fixed inset-0 z-50 overflow-hidden">
-          <div
-            className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm transition-opacity animate-in fade-in duration-300"
-            onClick={() => setShowTripModal(false)}
+          <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm transition-opacity animate-in fade-in duration-300"
+            onClick={() => setShowTripModal(false)} aria-hidden="true"
           />
           <div className="fixed inset-y-0 right-0 max-w-xl w-full flex">
             <div className="w-full bg-white dark:bg-slate-900 border-l border-slate-200 dark:border-slate-800 shadow-2xl overflow-y-auto flex flex-col h-full animate-in slide-in-from-right duration-300 p-6 space-y-5">
@@ -712,9 +706,8 @@ export function MileageAndTravelView({
       {/* Modal: Add Toll / Parking Expense */}
       {showExpenseModal && (
         <div className="fixed inset-0 z-50 overflow-hidden">
-          <div
-            className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm transition-opacity animate-in fade-in duration-300"
-            onClick={() => setShowExpenseModal(false)}
+          <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm transition-opacity animate-in fade-in duration-300"
+            onClick={() => setShowExpenseModal(false)} aria-hidden="true"
           />
           <div className="fixed inset-y-0 right-0 max-w-lg w-full flex">
             <div className="w-full bg-white dark:bg-slate-900 border-l border-slate-200 dark:border-slate-800 shadow-2xl overflow-y-auto flex flex-col h-full animate-in slide-in-from-right duration-300 p-6 space-y-4">

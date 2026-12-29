@@ -12,28 +12,24 @@ import {
   decimalToBps,
   formatRatePercent,
 } from 'taxshield-ledger-core';
+import {
+  fromCents,
+  isFiniteInRange,
+  parseStrictDateOnly,
+  sendSafeError,
+  setNoStoreHeaders,
+  toCents,
+  validateCompanyAccess,
+} from './routeUtils.js';
 
 export const sutaRouter = Router();
-
-/**
- * Validates company access for the current session.
- */
-function validateCompanyAccess(req: AuthenticatedRequest, res: Response, targetCompanyId: string): boolean {
-  if (!req.membership || req.membership.companyId !== targetCompanyId) {
-    res.status(403).json({
-      success: false,
-      error: 'Forbidden. Cross-company access is strictly prohibited.',
-    });
-    return false;
-  }
-  return true;
-}
 
 /**
  * GET /companies/:id/suta-rates
  * Returns all SUTA tax settings and historical experience rates for the company.
  */
-sutaRouter.get('/companies/:id/suta-rates', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+sutaRouter.get('/companies/:id/suta-rates', requireAuth, requireOwner, async (req: AuthenticatedRequest, res: Response) => {
+  setNoStoreHeaders(res);
   const companyId = req.params.id;
   if (!validateCompanyAccess(req, res, companyId)) return;
 
@@ -48,8 +44,8 @@ sutaRouter.get('/companies/:id/suta-rates', requireAuth, async (req: Authenticat
     });
 
     return res.json({ success: true, settings });
-  } catch (err: any) {
-    return res.status(500).json({ success: false, error: err.message });
+  } catch (err: unknown) {
+    return sendSafeError(res, err, 500, 'Failed to load SUTA rates.', 'suta.list');
   }
 });
 
@@ -58,6 +54,7 @@ sutaRouter.get('/companies/:id/suta-rates', requireAuth, async (req: Authenticat
  * Creates or updates a company SUTA experience rate and records an audit log entry.
  */
 sutaRouter.post('/companies/:id/suta-rates', requireAuth, requireOwner, async (req: AuthenticatedRequest, res: Response) => {
+  setNoStoreHeaders(res);
   const companyId = req.params.id;
   if (!validateCompanyAccess(req, res, companyId)) return;
 
@@ -69,18 +66,68 @@ sutaRouter.post('/companies/:id/suta-rates', requireAuth, requireOwner, async (r
     effectiveTo,
     noticeReference,
     wageBaseOverride,
-  } = req.body;
+  } = req.body ?? {};
 
-  if (!jurisdiction || typeof rateDecimal !== 'number' || !effectiveFrom) {
+  if (typeof jurisdiction !== 'string' || !isFiniteInRange(rateDecimal, 0, 1) || !effectiveFrom) {
     return res.status(400).json({
       success: false,
-      error: 'Missing required fields: jurisdiction, rateDecimal, effectiveFrom.',
+      error: 'Invalid or missing required fields: jurisdiction (2-letter state), rateDecimal (finite 0..1), effectiveFrom (YYYY-MM-DD).',
     });
   }
 
-  const normState = String(jurisdiction).trim().toUpperCase();
-  const fromDate = new Date(effectiveFrom);
-  const toDate = effectiveTo ? new Date(effectiveTo) : null;
+  const normState = jurisdiction.trim().toUpperCase();
+  if (!/^[A-Z]{2}$/.test(normState)) {
+    return res.status(400).json({
+      success: false,
+      error: 'jurisdiction must be a valid 2-letter state code.',
+    });
+  }
+
+  const parsedFrom = parseStrictDateOnly(effectiveFrom);
+  if (!parsedFrom) {
+    return res.status(400).json({
+      success: false,
+      error: 'Invalid effectiveFrom date. Expected YYYY-MM-DD.',
+    });
+  }
+
+  const parsedTo = effectiveTo !== undefined && effectiveTo !== null && effectiveTo !== ''
+    ? parseStrictDateOnly(effectiveTo)
+    : null;
+  if (effectiveTo !== undefined && effectiveTo !== null && effectiveTo !== '' && !parsedTo) {
+    return res.status(400).json({
+      success: false,
+      error: 'Invalid effectiveTo date. Expected YYYY-MM-DD.',
+    });
+  }
+  if (parsedTo && parsedTo.utcDate.getTime() <= parsedFrom.utcDate.getTime()) {
+    return res.status(400).json({
+      success: false,
+      error: 'effectiveTo must be after effectiveFrom.',
+    });
+  }
+
+  let validatedWageBase: number | null = null;
+  if (wageBaseOverride !== undefined && wageBaseOverride !== null && wageBaseOverride !== '') {
+    const wbCents = toCents(wageBaseOverride);
+    if (wbCents === null || wbCents <= 0) {
+      return res.status(400).json({
+        success: false,
+        error: 'wageBaseOverride must be a positive finite amount.',
+      });
+    }
+    validatedWageBase = fromCents(wbCents);
+  }
+
+  const cleanAccountId = typeof stateAccountId === 'string' && stateAccountId.trim()
+    ? stateAccountId.trim().slice(0, 64)
+    : null;
+  const cleanNoticeRef = typeof noticeReference === 'string' && noticeReference.trim()
+    ? noticeReference.trim().slice(0, 128)
+    : null;
+
+  const fromDate = parsedFrom.utcDate;
+  const toDate = parsedTo ? parsedTo.utcDate : null;
 
   try {
     const statutoryRule = getStatutorySutaRule(normState, fromDate);
@@ -107,27 +154,39 @@ sutaRouter.post('/companies/:id/suta-rates', requireAuth, requireOwner, async (r
             companyId,
             jurisdiction: normState,
             taxKind: 'SUTA',
-            stateAccountId: stateAccountId || null,
+            stateAccountId: cleanAccountId,
             status: 'ACTIVE',
           },
         });
-      } else if (stateAccountId && setting.stateAccountId !== stateAccountId) {
+      } else if (cleanAccountId && setting.stateAccountId !== cleanAccountId) {
         setting = await tx.companyTaxSetting.update({
           where: { id: setting.id },
-          data: { stateAccountId },
+          data: { stateAccountId: cleanAccountId },
         });
       }
 
-      // Mark prior active overlapping rates as SUPERSEDED
+      // Only supersede active rates that actually overlap the new effectiveFrom date.
       await tx.experienceRateHistory.updateMany({
         where: {
           companyTaxSettingId: setting.id,
           status: 'ACTIVE',
-          effectiveFrom: { lte: fromDate },
+          effectiveFrom: { lt: fromDate },
+          OR: [{ effectiveTo: null }, { effectiveTo: { gt: fromDate } }],
         },
         data: {
           status: 'SUPERSEDED',
           effectiveTo: fromDate,
+        },
+      });
+
+      await tx.experienceRateHistory.updateMany({
+        where: {
+          companyTaxSettingId: setting.id,
+          status: 'ACTIVE',
+          effectiveFrom: fromDate,
+        },
+        data: {
+          status: 'SUPERSEDED',
         },
       });
 
@@ -138,10 +197,10 @@ sutaRouter.post('/companies/:id/suta-rates', requireAuth, requireOwner, async (r
           companyTaxSettingId: setting.id,
           rateDecimal,
           rateBps,
-          wageBaseOverride: wageBaseOverride ? Number(wageBaseOverride) : null,
+          wageBaseOverride: validatedWageBase,
           effectiveFrom: fromDate,
           effectiveTo: toDate,
-          noticeReference: noticeReference || null,
+          noticeReference: cleanNoticeRef,
           status: 'ACTIVE',
           verifiedBy: req.user!.id,
           verifiedAt: new Date(),
@@ -161,8 +220,8 @@ sutaRouter.post('/companies/:id/suta-rates', requireAuth, requireOwner, async (r
             rateDecimal,
             ratePercent: formatRatePercent(rateDecimal),
             rateBps,
-            noticeReference: noticeReference || null,
-            effectiveFrom: effectiveFrom,
+            noticeReference: cleanNoticeRef,
+            effectiveFrom: parsedFrom.iso,
           },
           reason: `Updated SUTA experience rate to ${formatRatePercent(rateDecimal)} for ${normState}`,
         },
@@ -172,7 +231,7 @@ sutaRouter.post('/companies/:id/suta-rates', requireAuth, requireOwner, async (r
     });
 
     return res.status(201).json({ success: true, ...result });
-  } catch (err: any) {
-    return res.status(500).json({ success: false, error: err.message });
+  } catch (err: unknown) {
+    return sendSafeError(res, err, 500, 'Failed to save SUTA experience rate.', 'suta.save');
   }
 });

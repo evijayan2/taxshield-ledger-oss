@@ -19,7 +19,7 @@ Do not skip CodeGraph in favor of manual file-by-file searches when exploring th
 
 ## What this project is
 
-TaxShield Ledger is a tax-year-aware financial ledger for a micro-LLC: expenses, mileage, payroll, reimbursements, and a full audit trail — designed so every tax calculation can be traced back to the exact rule and source document that produced it. It's being built solo, PA-first, with multi-state support as a required (not optional) feature since the project will be open-sourced for users in other states. Single-owner access only — no multi-user roles, no shared logins; CPA handoff is via PDF/Excel export, not portal access.
+TaxShield Ledger is a tax-year-aware financial ledger for a micro-LLC: expenses, mileage, payroll, reimbursements, and a full audit trail — designed so every tax calculation can be traced back to the exact rule and source document that produced it. It's being built solo, PA-first, with multi-state support as a required (not optional) feature since the project will be open-sourced for users in other states. It supports owner authentication (`AuthGate`), company memberships, invited employee self-service portal views (documents, reimbursements, PTO, profile, timesheets), and CPA handoff via PDF/CSV/Excel exports.
 
 ---
 

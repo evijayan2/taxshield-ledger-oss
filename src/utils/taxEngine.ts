@@ -220,7 +220,8 @@ function resolveLocalServicesTaxAnnualAmount(localityCode: string | undefined, a
     const rule = resolveActiveRuleSync(`PA-PSD-${psdCode}`, `PA_LOCAL_LST_${psdCode}`, defDate);
     const amount = rule.payload.rate ?? rule.payload.ratePerMile;
     return typeof amount === 'number' ? amount : 0;
-  } catch {
+  } catch (err) {
+    console.warn(`Failed to resolve PA LST rule for PSD ${psdCode}:`, err);
     return 0;
   }
 }

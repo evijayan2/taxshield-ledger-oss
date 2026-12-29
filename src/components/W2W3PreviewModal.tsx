@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { SlideOverDrawer } from './SlideOverDrawer';
 import { 
   FileText, 
   Download, 
@@ -57,17 +58,13 @@ export function W2W3PreviewModal({ org, employees, payStubs, onClose }: W2W3Prev
   };
 
   return (
-    <div className="fixed inset-0 z-50 overflow-hidden">
-      {/* Dark backdrop blur */}
-      <div
-        className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm transition-opacity animate-in fade-in duration-300"
-        onClick={onClose}
-      />
-
-      {/* Slide-over Drawer Panel */}
-      <div className="fixed inset-y-0 right-0 max-w-4xl w-full flex pl-0 sm:pl-10">
-        <div className="w-full bg-white dark:bg-slate-900 border-l border-slate-200 dark:border-slate-800 shadow-2xl overflow-y-auto flex flex-col h-full animate-in slide-in-from-right duration-300 p-4 sm:p-6 space-y-4 sm:space-y-6">
-        
+    <SlideOverDrawer
+      isOpen={true}
+      onClose={onClose}
+      titleId="w2-w3-drawer-title"
+      widthClass="max-w-4xl"
+      panelClassName="overflow-y-auto p-4 sm:p-6 space-y-4 sm:space-y-6"
+    >
         {/* Header */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-100 dark:border-slate-800 pb-4">
           <div className="flex items-center gap-3">
@@ -76,7 +73,7 @@ export function W2W3PreviewModal({ org, employees, payStubs, onClose }: W2W3Prev
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <h3 className="text-lg font-bold text-slate-900 dark:text-white">IRS Form W-2 & W-3 PDF Generator</h3>
+                <h3 id="w2-w3-drawer-title" className="text-lg font-bold text-slate-900 dark:text-white">IRS Form W-2 & W-3 PDF Generator</h3>
                 <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-blue-50 dark:bg-blue-500/10 text-blue-700 dark:text-blue-400 border border-blue-200 dark:border-blue-500/20">
                   3rd Party Tax Systems Readable
                 </span>
@@ -87,10 +84,10 @@ export function W2W3PreviewModal({ org, employees, payStubs, onClose }: W2W3Prev
             </div>
           </div>
 
-          <button
+          <button type="button"
             onClick={onClose}
             className="p-2 text-slate-400 hover:text-slate-600 dark:hover:text-white text-lg font-bold rounded-lg cursor-pointer self-start sm:self-auto"
-          >
+           aria-label="Close">
             <X className="w-5 h-5" />
           </button>
         </div>
@@ -119,7 +116,7 @@ export function W2W3PreviewModal({ org, employees, payStubs, onClose }: W2W3Prev
             onClick={() => setActiveTab('W3_SUMMARY')}
             className={`px-3.5 py-2 text-xs font-bold rounded-lg transition shrink-0 flex items-center gap-2 cursor-pointer ${
               isW3Active
-                ? 'bg-emerald-600 text-slate-900 dark:text-white shadow-sm'
+                ? 'bg-emerald-700 text-white shadow-sm'
                 : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
             }`}
           >
@@ -133,7 +130,7 @@ export function W2W3PreviewModal({ org, employees, payStubs, onClose }: W2W3Prev
               onClick={() => setActiveTab(w2.employeeId)}
               className={`px-3.5 py-2 text-xs font-bold rounded-lg transition shrink-0 flex items-center gap-2 cursor-pointer ${
                 activeTab === w2.employeeId
-                  ? 'bg-emerald-600 text-slate-900 dark:text-white shadow-sm'
+                  ? 'bg-emerald-700 text-white shadow-sm'
                   : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
               }`}
             >
@@ -187,8 +184,6 @@ export function W2W3PreviewModal({ org, employees, payStubs, onClose }: W2W3Prev
           </div>
         ) : null}
 
-      </div>
-    </div>
-  </div>
+    </SlideOverDrawer>
 );
 }

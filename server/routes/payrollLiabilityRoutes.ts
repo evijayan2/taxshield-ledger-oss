@@ -14,25 +14,58 @@ import {
   PayStub,
   PayrollTaxLiability,
 } from 'taxshield-ledger-core';
+import {
+  ClientError,
+  formatUtcDateOnly,
+  fromCents,
+  parseStrictDateOnly,
+  sendSafeError,
+  setNoStoreHeaders,
+  toCents,
+  validateCompanyAccess,
+} from './routeUtils.js';
 
 export const payrollLiabilityRouter = Router();
 
+const MAX_BUNDLE_SIZE = 500;
+const MAX_CONFIRMATION_LENGTH = 128;
+const MAX_NOTES_LENGTH = 1000;
+
 /**
- * Validates company access for the current session.
+ * Validates optional settlement date (strict YYYY-MM-DD) or defaults to current UTC date.
  */
-function validateCompanyAccess(req: AuthenticatedRequest, res: Response, targetCompanyId: string): boolean {
-  if (!req.membership || req.membership.companyId !== targetCompanyId) {
-    res.status(403).json({ success: false, error: 'Forbidden. Cross-company access prohibited.' });
-    return false;
+function parseSettlementDate(paidAt: unknown): Date {
+  if (paidAt === undefined || paidAt === null || paidAt === '') {
+    return new Date();
   }
-  return true;
+  const parsed = parseStrictDateOnly(paidAt);
+  if (!parsed) {
+    throw new ClientError(400, 'Invalid paidAt date. Expected YYYY-MM-DD.');
+  }
+  return parsed.utcDate;
 }
 
 /**
- * Formats a Date object to YYYY-MM-DD.
+ * Validates confirmation number and optional notes fields.
  */
-function toDateStr(d: Date): string {
-  return d.toISOString().split('T')[0];
+function validateSettlementMeta(
+  confirmationNumber: unknown,
+  notes: unknown
+): { confirmation: string; cleanNotes?: string } {
+  if (typeof confirmationNumber !== 'string') {
+    throw new ClientError(400, 'Confirmation number is required to settle liability.');
+  }
+  const confirmation = confirmationNumber.trim();
+  if (!confirmation || confirmation.length > MAX_CONFIRMATION_LENGTH) {
+    throw new ClientError(400, `Confirmation number must be between 1 and ${MAX_CONFIRMATION_LENGTH} characters.`);
+  }
+  if (notes !== undefined && notes !== null) {
+    if (typeof notes !== 'string' || notes.length > MAX_NOTES_LENGTH) {
+      throw new ClientError(400, `Notes must be a string up to ${MAX_NOTES_LENGTH} characters.`);
+    }
+    return { confirmation, cleanNotes: notes.trim() };
+  }
+  return { confirmation };
 }
 
 /**
@@ -48,8 +81,8 @@ function mapDbLiability(l: any): PayrollTaxLiability {
     agencyCode: l.agencyCode,
     taxType: l.taxType,
     amount: Number(l.amount),
-    liabilityPeriodEnd: toDateStr(l.liabilityPeriodEnd),
-    statutoryDueDate: toDateStr(l.statutoryDueDate),
+    liabilityPeriodEnd: formatUtcDateOnly(l.liabilityPeriodEnd),
+    statutoryDueDate: formatUtcDateOnly(l.statutoryDueDate),
     status: l.status,
     confirmationNumber: l.confirmationNumber,
     paidAt: l.paidAt ? l.paidAt.toISOString() : null,
@@ -62,6 +95,9 @@ function mapDbLiability(l: any): PayrollTaxLiability {
  */
 async function resolveTaxYearId(companyId: string, payDate: string): Promise<string | null> {
   const { year } = parseDateParts(payDate);
+  if (!Number.isInteger(year) || year < 1900 || year > 2100) {
+    throw new ClientError(400, 'Payroll run has an invalid pay date.');
+  }
   const matched = await prisma.taxYear.findFirst({ where: { companyId, year } });
   if (matched) return matched.id;
   const active = await prisma.taxYear.findFirst({ where: { companyId, status: 'ACTIVE' } });
@@ -78,17 +114,30 @@ async function persistGeneratedLiabilities(
   actorId: string,
   items: PayrollTaxLiability[]
 ) {
+  let totalCents = 0;
+
   return prisma.$transaction(async (tx) => {
     for (const item of items) {
+      const amountCents = toCents(item.amount);
+      if (amountCents === null) {
+        throw new ClientError(400, 'Computed tax liability contains an invalid amount.');
+      }
+      const dueParsed = parseStrictDateOnly(item.statutoryDueDate);
+      const periodParsed = parseStrictDateOnly(item.liabilityPeriodEnd);
+      if (!dueParsed || !periodParsed) {
+        throw new ClientError(400, 'Computed tax liability contains an invalid date.');
+      }
+      totalCents += amountCents;
+
       const existing = await tx.payrollTaxLiability.findUnique({ where: { id: item.id } });
       if (existing && existing.status === 'SETTLED') continue;
 
       await tx.payrollTaxLiability.upsert({
         where: { id: item.id },
         update: {
-          amount: item.amount,
-          statutoryDueDate: new Date(item.statutoryDueDate),
-          liabilityPeriodEnd: new Date(item.liabilityPeriodEnd),
+          amount: fromCents(amountCents),
+          statutoryDueDate: dueParsed.utcDate,
+          liabilityPeriodEnd: periodParsed.utcDate,
         },
         create: {
           id: item.id,
@@ -97,9 +146,9 @@ async function persistGeneratedLiabilities(
           taxYearId,
           agencyCode: item.agencyCode,
           taxType: item.taxType,
-          amount: item.amount,
-          liabilityPeriodEnd: new Date(item.liabilityPeriodEnd),
-          statutoryDueDate: new Date(item.statutoryDueDate),
+          amount: fromCents(amountCents),
+          liabilityPeriodEnd: periodParsed.utcDate,
+          statutoryDueDate: dueParsed.utcDate,
           status: 'UNPAID',
         },
       });
@@ -112,7 +161,7 @@ async function persistGeneratedLiabilities(
         entityId: runId,
         action: 'GENERATE_LIABILITIES',
         actorId,
-        newState: { runId, count: items.length, total: items.reduce((s, l) => s + l.amount, 0) },
+        newState: { runId, count: items.length, total: fromCents(totalCents) },
         reason: `Generated ${items.length} discrete tax liabilities for payroll run ${runId}`,
       },
     });
@@ -128,6 +177,7 @@ payrollLiabilityRouter.get(
   requireAuth,
   requireOwner,
   async (req: AuthenticatedRequest, res: Response) => {
+    setNoStoreHeaders(res);
     const { id: companyId, runId } = req.params;
     if (!validateCompanyAccess(req, res, companyId)) return;
 
@@ -165,8 +215,8 @@ payrollLiabilityRouter.get(
       const stateRemittances = buildStateRemittanceSummaries(liabilities, { stateTaxId: company.stateTaxId });
 
       return res.json({ success: true, liabilities, federalBundle, stateRemittances });
-    } catch (err: any) {
-      return res.status(500).json({ success: false, error: err.message });
+    } catch (err: unknown) {
+      return sendSafeError(res, err, 500, 'Failed to load payroll tax liabilities.', 'liabilities.list');
     }
   }
 );
@@ -180,6 +230,7 @@ payrollLiabilityRouter.post(
   requireAuth,
   requireOwner,
   async (req: AuthenticatedRequest, res: Response) => {
+    setNoStoreHeaders(res);
     const { id: companyId, runId } = req.params;
     if (!validateCompanyAccess(req, res, companyId)) return;
 
@@ -210,8 +261,8 @@ payrollLiabilityRouter.post(
       await persistGeneratedLiabilities(companyId, runId, taxYearId, actorId, generated);
 
       return res.json({ success: true, count: generated.length, liabilities: generated });
-    } catch (err: any) {
-      return res.status(500).json({ success: false, error: err.message });
+    } catch (err: unknown) {
+      return sendSafeError(res, err, 500, 'Failed to generate payroll tax liabilities.', 'liabilities.generate');
     }
   }
 );
@@ -225,27 +276,29 @@ payrollLiabilityRouter.post(
   requireAuth,
   requireOwner,
   async (req: AuthenticatedRequest, res: Response) => {
+    setNoStoreHeaders(res);
     const { id: companyId, liabilityId } = req.params;
     if (!validateCompanyAccess(req, res, companyId)) return;
 
-    const { confirmationNumber, paidAt, notes } = req.body;
-    if (!confirmationNumber) {
-      return res.status(400).json({ success: false, error: 'Confirmation number is required to settle liability.' });
-    }
+    const { confirmationNumber, paidAt, notes } = req.body ?? {};
 
     try {
-      const settlementDate = paidAt ? new Date(paidAt) : new Date();
+      const { confirmation, cleanNotes } = validateSettlementMeta(confirmationNumber, notes);
+      const settlementDate = parseSettlementDate(paidAt);
       const actorId = req.user?.id || 'system';
 
       const updated = await prisma.$transaction(async (tx) => {
         const item = await tx.payrollTaxLiability.findFirst({ where: { id: liabilityId, companyId } });
-        if (!item) throw new Error('NOT_FOUND');
-        if (item.status === 'SETTLED') throw new Error('ALREADY_SETTLED');
+        if (!item) throw new ClientError(404, 'Liability not found');
+        if (item.status === 'SETTLED') throw new ClientError(400, 'Liability is already settled.');
 
-        const saved = await tx.payrollTaxLiability.update({
-          where: { id: liabilityId },
-          data: { status: 'SETTLED', confirmationNumber, paidAt: settlementDate, notes: notes || item.notes },
+        const claimed = await tx.payrollTaxLiability.updateMany({
+          where: { id: liabilityId, companyId, status: { not: 'SETTLED' } },
+          data: { status: 'SETTLED', confirmationNumber: confirmation, paidAt: settlementDate, notes: cleanNotes ?? item.notes },
         });
+        if (claimed.count !== 1) throw new ClientError(409, 'Liability was already settled.');
+
+        const saved = await tx.payrollTaxLiability.findUnique({ where: { id: liabilityId } });
 
         await tx.taxPaymentAllocation.create({
           data: { companyId, liabilityId, amount: item.amount, allocatedAt: settlementDate },
@@ -259,8 +312,8 @@ payrollLiabilityRouter.post(
             action: 'SETTLE_TAX_LIABILITY',
             actorId,
             previousState: { status: item.status },
-            newState: { status: 'SETTLED', confirmationNumber, paidAt: settlementDate.toISOString() },
-            reason: `Settled tax liability ${item.taxType} with confirmation ${confirmationNumber}`,
+            newState: { status: 'SETTLED', confirmationNumber: confirmation, paidAt: settlementDate.toISOString() },
+            reason: `Settled tax liability ${item.taxType} with confirmation ${confirmation}`,
           },
         });
 
@@ -268,10 +321,8 @@ payrollLiabilityRouter.post(
       });
 
       return res.json({ success: true, liability: updated });
-    } catch (err: any) {
-      if (err.message === 'NOT_FOUND') return res.status(404).json({ success: false, error: 'Liability not found' });
-      if (err.message === 'ALREADY_SETTLED') return res.status(400).json({ success: false, error: 'Liability is already settled.' });
-      return res.status(500).json({ success: false, error: err.message });
+    } catch (err: unknown) {
+      return sendSafeError(res, err, 500, 'Failed to settle tax liability.', 'liabilities.settle');
     }
   }
 );
@@ -279,11 +330,14 @@ payrollLiabilityRouter.post(
 /**
  * Validates bundle items before execution.
  */
-function checkBundleItems(items: any[], requestedCount: number): string | null {
-  if (items.length !== requestedCount) return 'One or more liabilities not found.';
+function checkBundleItems(items: any[], requestedCount: number): void {
+  if (items.length !== requestedCount) {
+    throw new ClientError(404, 'One or more liabilities not found.');
+  }
   const settled = items.find((i) => i.status === 'SETTLED');
-  if (settled) return `Liability ${settled.taxType} (${settled.id}) is already settled.`;
-  return null;
+  if (settled) {
+    throw new ClientError(400, `Liability ${settled.taxType} (${settled.id}) is already settled.`);
+  }
 }
 
 /**
@@ -295,28 +349,44 @@ payrollLiabilityRouter.post(
   requireAuth,
   requireOwner,
   async (req: AuthenticatedRequest, res: Response) => {
+    setNoStoreHeaders(res);
     const companyId = req.params.id;
     if (!validateCompanyAccess(req, res, companyId)) return;
 
-    const { liabilityIds, confirmationNumber, paidAt, notes } = req.body;
-    if (!Array.isArray(liabilityIds) || liabilityIds.length === 0 || !confirmationNumber) {
-      return res.status(400).json({ success: false, error: 'liabilityIds array and confirmationNumber are required.' });
+    const { liabilityIds, confirmationNumber, paidAt, notes } = req.body ?? {};
+    if (
+      !Array.isArray(liabilityIds) ||
+      liabilityIds.length === 0 ||
+      liabilityIds.length > MAX_BUNDLE_SIZE ||
+      !liabilityIds.every((id) => typeof id === 'string' && id.trim().length > 0)
+    ) {
+      return res.status(400).json({
+        success: false,
+        error: `liabilityIds must be a non-empty array of IDs (max ${MAX_BUNDLE_SIZE}).`,
+      });
     }
 
+    const uniqueIds = Array.from(new Set(liabilityIds.map((id: string) => id.trim())));
+
     try {
-      const settlementDate = paidAt ? new Date(paidAt) : new Date();
+      const { confirmation, cleanNotes } = validateSettlementMeta(confirmationNumber, notes);
+      const settlementDate = parseSettlementDate(paidAt);
       const actorId = req.user?.id || 'system';
 
       await prisma.$transaction(async (tx) => {
-        const items = await tx.payrollTaxLiability.findMany({ where: { id: { in: liabilityIds }, companyId } });
-        const err = checkBundleItems(items, liabilityIds.length);
-        if (err) throw new Error(err);
+        const items = await tx.payrollTaxLiability.findMany({
+          where: { id: { in: uniqueIds }, companyId },
+        });
+        checkBundleItems(items, uniqueIds.length);
 
         for (const item of items) {
-          await tx.payrollTaxLiability.update({
-            where: { id: item.id },
-            data: { status: 'SETTLED', confirmationNumber, paidAt: settlementDate, notes: notes || item.notes },
+          const claimed = await tx.payrollTaxLiability.updateMany({
+            where: { id: item.id, companyId, status: { not: 'SETTLED' } },
+            data: { status: 'SETTLED', confirmationNumber: confirmation, paidAt: settlementDate, notes: cleanNotes ?? item.notes },
           });
+          if (claimed.count !== 1) {
+            throw new ClientError(409, `Liability ${item.taxType} (${item.id}) was already settled.`);
+          }
 
           await tx.taxPaymentAllocation.create({
             data: { companyId, liabilityId: item.id, amount: item.amount, allocatedAt: settlementDate },
@@ -327,18 +397,18 @@ payrollLiabilityRouter.post(
           data: {
             companyId,
             entityType: 'PAYROLL_TAX_LIABILITY_BUNDLE',
-            entityId: liabilityIds.join(','),
+            entityId: uniqueIds.join(','),
             action: 'SETTLE_TAX_LIABILITY_BUNDLE',
             actorId,
-            newState: { liabilityIds, confirmationNumber, count: items.length, paidAt: settlementDate.toISOString() },
-            reason: `Settled ${items.length} liabilities in bundle with confirmation ${confirmationNumber}`,
+            newState: { liabilityIds: uniqueIds, confirmationNumber: confirmation, count: items.length, paidAt: settlementDate.toISOString() },
+            reason: `Settled ${items.length} liabilities in bundle with confirmation ${confirmation}`,
           },
         });
       });
 
-      return res.json({ success: true, settledCount: liabilityIds.length, confirmationNumber });
-    } catch (err: any) {
-      return res.status(400).json({ success: false, error: err.message });
+      return res.json({ success: true, settledCount: uniqueIds.length, confirmationNumber: confirmation });
+    } catch (err: unknown) {
+      return sendSafeError(res, err, 500, 'Failed to settle tax liability bundle.', 'liabilities.settleBundle');
     }
   }
 );

@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { SlideOverDrawer } from './SlideOverDrawer';
 import { ShieldCheck, Building2, User, Landmark, Sparkles, CheckCircle2, ArrowRight, ArrowLeft, Calendar, X, Clock } from 'lucide-react';
 import { Organization, PayrollFrequency, TaxFilingFrequency } from '../types';
 import { SUPPORTED_STATES, getSupportedStateByCode } from '../utils/supportedStates';
@@ -127,17 +128,14 @@ export const LLCOnboardingModal: React.FC<LLCOnboardingModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 overflow-hidden">
-      {/* Dark backdrop blur */}
-      <div 
-        className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm transition-opacity animate-in fade-in duration-300"
-        onClick={isDismissable && onClose ? onClose : undefined}
-      />
-
-      {/* Slide-over Drawer Panel */}
-      <div className="fixed inset-y-0 right-0 max-w-2xl w-full flex">
-        <div className="w-full bg-white dark:bg-slate-900 border-l border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden flex flex-col h-full animate-in slide-in-from-right duration-300">
-          
+    <SlideOverDrawer
+      isOpen={isOpen}
+      onClose={() => { if (isDismissable && onClose) onClose(); }}
+      disableClose={!isDismissable}
+      titleId="llc-onboarding-title"
+      widthClass="max-w-2xl"
+      panelClassName="overflow-hidden"
+    >
           {/* Drawer Header */}
           <div className="px-6 py-5 bg-slate-50/70 dark:bg-slate-900/50 text-slate-900 dark:text-white flex items-center justify-between shrink-0 border-b border-slate-200 dark:border-slate-800">
             <div className="flex items-center gap-3">
@@ -145,7 +143,7 @@ export const LLCOnboardingModal: React.FC<LLCOnboardingModalProps> = ({
                 <ShieldCheck className="w-6 h-6 text-emerald-600 dark:text-emerald-400" />
               </div>
               <div>
-                <h2 className="text-lg font-bold flex items-center gap-2 text-slate-900 dark:text-white">
+                <h2 id="llc-onboarding-title" className="text-lg font-bold flex items-center gap-2 text-slate-900 dark:text-white">
                   Configure Your Company Ledger
                   <Sparkles className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
                 </h2>
@@ -155,10 +153,10 @@ export const LLCOnboardingModal: React.FC<LLCOnboardingModalProps> = ({
               </div>
             </div>
             {isDismissable && onClose && (
-              <button
+              <button type="button"
                 onClick={onClose}
                 className="p-1.5 rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
-              >
+               aria-label="Close">
                 <X className="w-5 h-5" />
               </button>
             )}
@@ -167,12 +165,12 @@ export const LLCOnboardingModal: React.FC<LLCOnboardingModalProps> = ({
         {/* Step Navigation Bar */}
         <div className="px-6 py-3 bg-slate-100 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between text-xs font-semibold">
           <div className={`flex items-center gap-2 ${step === 1 ? 'text-emerald-600 dark:text-emerald-400 font-bold' : 'text-slate-500'}`}>
-            <span className={`w-5 h-5 rounded-full flex items-center justify-center text-xs ${step === 1 ? 'bg-emerald-600 text-slate-900 dark:text-white' : 'bg-slate-300 dark:bg-slate-800 text-slate-700 dark:text-slate-300'}`}>1</span>
+            <span className={`w-5 h-5 rounded-full flex items-center justify-center text-xs ${step === 1 ? 'bg-emerald-700 text-white' : 'bg-slate-300 dark:bg-slate-800 text-slate-700 dark:text-slate-300'}`}>1</span>
             <span>1. Company Identity Profile</span>
           </div>
           <div className="w-12 h-0.5 bg-slate-300 dark:bg-slate-800" />
           <div className={`flex items-center gap-2 ${step === 2 ? 'text-emerald-600 dark:text-emerald-400 font-bold' : 'text-slate-500'}`}>
-            <span className={`w-5 h-5 rounded-full flex items-center justify-center text-xs ${step === 2 ? 'bg-emerald-600 text-slate-900 dark:text-white' : 'bg-slate-300 dark:bg-slate-800 text-slate-700 dark:text-slate-300'}`}>2</span>
+            <span className={`w-5 h-5 rounded-full flex items-center justify-center text-xs ${step === 2 ? 'bg-emerald-700 text-white' : 'bg-slate-300 dark:bg-slate-800 text-slate-700 dark:text-slate-300'}`}>2</span>
             <span>2. Tax Year Setup ({taxYear})</span>
           </div>
         </div>
@@ -438,7 +436,7 @@ export const LLCOnboardingModal: React.FC<LLCOnboardingModalProps> = ({
                         onClick={() => setTaxYear(yr)}
                         className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-all ${
                           taxYear === yr
-                            ? 'bg-emerald-600 text-slate-900 dark:text-white shadow'
+                            ? 'bg-emerald-700 text-white shadow'
                             : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-700'
                         }`}
                       >
@@ -480,7 +478,7 @@ export const LLCOnboardingModal: React.FC<LLCOnboardingModalProps> = ({
                   <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex items-center justify-between">
                     <div>
                       <span className="font-bold text-slate-900 dark:text-white">PA-STATE</span>
-                      <p className="text-[10px] text-slate-500">3.07% SIT & Employer UC</p>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400">Configured via Tax Rules</p>
                     </div>
                     <CheckCircle2 className="w-4 h-4 text-emerald-500" />
                   </div>
@@ -508,8 +506,6 @@ export const LLCOnboardingModal: React.FC<LLCOnboardingModalProps> = ({
             </div>
           </form>
         )}
-      </div>
-    </div>
-  </div>
+    </SlideOverDrawer>
 );
 };

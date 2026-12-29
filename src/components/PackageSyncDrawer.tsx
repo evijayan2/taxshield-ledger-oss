@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { useDialogA11y } from './SlideOverDrawer';
 import {
   X,
   Server,
@@ -46,8 +47,8 @@ export const PackageSyncDrawer: React.FC<PackageSyncDrawerProps> = ({
       if (data.success) {
         setSchedulerStatus(data.status);
       }
-    } catch {
-      // ignore status error
+    } catch (err) {
+      console.warn('Failed to fetch tax package scheduler status:', err);
     }
   }, []);
 
@@ -148,10 +149,11 @@ export const PackageSyncDrawer: React.FC<PackageSyncDrawerProps> = ({
     }
   };
 
+  const dialogPanelRef = useDialogA11y({ isOpen: isOpen, onClose });
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 overflow-hidden bg-slate-900/60 backdrop-blur-sm flex justify-end transition-opacity animate-in fade-in duration-200">
+    <div ref={dialogPanelRef} tabIndex={-1} className="fixed inset-0 z-50 overflow-hidden bg-slate-900/60 backdrop-blur-sm flex justify-end transition-opacity animate-in fade-in duration-200" role="dialog" aria-modal="true" aria-label="Tax Package Sync">
       <div className="relative w-full max-w-2xl bg-white dark:bg-slate-900 text-slate-900 dark:text-white border-l border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col h-full overflow-hidden slide-in-from-right duration-300">
         {/* Header */}
         <div className="p-5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between bg-slate-50/70 dark:bg-slate-950/40">
@@ -166,10 +168,10 @@ export const PackageSyncDrawer: React.FC<PackageSyncDrawerProps> = ({
               Fetch, cryptographically verify, and ingest sealed tax rule bundles (.taxpack.json)
             </p>
           </div>
-          <button
+          <button type="button"
             onClick={onClose}
             className="p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-white rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
-          >
+           aria-label="Close">
             <X className="w-5 h-5" />
           </button>
         </div>

@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { useDialogA11y } from '../SlideOverDrawer';
 import {
   X,
   CheckCircle2,
@@ -49,6 +50,7 @@ export function TransactionMatchDrawer({
   onConvertExpense,
   onIgnoreTransfer,
 }: TransactionMatchDrawerProps) {
+  const dialogPanelRef = useDialogA11y({ isOpen: isOpen, onClose });
   if (!isOpen || !transaction) return null;
 
   // Auto-suggest category based on payee keywords
@@ -121,11 +123,10 @@ export function TransactionMatchDrawer({
   };
 
   return (
-    <div className="fixed inset-0 z-50 overflow-hidden">
+    <div ref={dialogPanelRef} tabIndex={-1} className="fixed inset-0 z-50 overflow-hidden" role="dialog" aria-modal="true" aria-label="Match Bank Transaction">
       {/* Backdrop */}
-      <div
-        className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm transition-opacity"
-        onClick={onClose}
+      <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm transition-opacity"
+        onClick={onClose} aria-hidden="true"
       />
 
       <div className="fixed inset-y-0 right-0 max-w-2xl w-full flex pl-0 sm:pl-10">
@@ -145,10 +146,10 @@ export function TransactionMatchDrawer({
                 Verify candidate match or convert unmatched debit to verified expense.
               </p>
             </div>
-            <button
+            <button type="button"
               onClick={onClose}
               className="p-2 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800/60 transition-colors"
-            >
+             aria-label="Close">
               <X className="w-5 h-5" />
             </button>
           </div>

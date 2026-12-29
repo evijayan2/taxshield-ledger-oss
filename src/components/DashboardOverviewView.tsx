@@ -132,7 +132,7 @@ export function DashboardOverviewView({ data, onNavigateTab }: DashboardOverview
         <div className="flex flex-wrap items-center gap-2.5 sm:gap-3 w-full sm:w-auto">
           <button
             onClick={() => onNavigateTab('EXPENSES')}
-            className="flex-1 sm:flex-none flex items-center justify-center gap-2 px-4 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-slate-900 dark:text-white font-semibold text-sm rounded-xl transition cursor-pointer shadow-xs"
+            className="flex-1 sm:flex-none flex items-center justify-center gap-2 px-4 py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white font-semibold text-sm rounded-xl transition cursor-pointer shadow-xs"
           >
             <Plus className="w-4 h-4" />
             New Expense
@@ -278,7 +278,7 @@ export function DashboardOverviewView({ data, onNavigateTab }: DashboardOverview
 
           <button
             onClick={() => onNavigateTab('COMPLIANCE')}
-            className="px-3.5 py-2 text-xs font-bold rounded-xl bg-emerald-600 hover:bg-emerald-500 text-slate-900 dark:text-white transition flex items-center gap-1.5 cursor-pointer shadow-xs"
+            className="px-3.5 py-2 text-xs font-bold rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white transition flex items-center gap-1.5 cursor-pointer shadow-xs"
           >
             <span>Compliance Hub & ACH Payouts</span>
             <ArrowRight className="w-3.5 h-3.5" />

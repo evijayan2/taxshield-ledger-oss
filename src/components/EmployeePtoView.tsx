@@ -113,7 +113,7 @@ export function EmployeePtoView({
         {!isReadOnly && (
           <button
             onClick={() => setShowDrawer(true)}
-            className="flex items-center justify-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-slate-900 dark:text-white font-bold text-xs rounded-xl shadow-xs transition-all w-full sm:w-auto cursor-pointer"
+            className="flex items-center justify-center gap-2 px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs rounded-xl shadow-xs transition-all w-full sm:w-auto cursor-pointer"
           >
             <Plus className="w-4 h-4" />
             <span>Request Paid Time Off</span>

@@ -413,7 +413,7 @@ export function AuditReadinessDashboardView({
               "Needs Attention" Audit Defense Action Center
             </h3>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Prioritized checklist of documentation tasks required to reach 100% IRS audit-ready standing.
+              Prioritized checklist of documentation tasks aligned with IRS audit-readiness guidelines (review with a CPA).
             </p>
           </div>
 

@@ -1,19 +1,40 @@
 import 'dotenv/config';
-import express from 'express';
+import express, { type Request, type Response, type NextFunction } from 'express';
 import cookieParser from 'cookie-parser';
+import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { createServer as createViteServer } from 'vite';
-import { getPool, initPostgresTables, getPostgresConnectionString } from './server/db.js';
-import { loadAllDataFromPostgres, saveAllDataToPostgres } from './server/dataService.js';
+import { initPostgresTables, getPostgresConnectionString } from './server/db.js';
+import {
+  loadAllDataFromPostgres,
+  saveAllDataToPostgres,
+  getCompanyMercuryApiKey,
+  getCompanyBankDetails,
+  getEmployeeBankDetails,
+} from './server/dataService.js';
 import { authRouter } from './server/auth/routes.js';
 import { sutaRouter } from './server/routes/sutaRoutes.js';
 import { nachaRouter } from './server/routes/nachaRoutes.js';
 import { payrollLiabilityRouter } from './server/routes/payrollLiabilityRoutes.js';
+import type { LedgerReconciliationData } from 'taxshield-ledger-core';
 import { providerAuditRouter } from './server/routes/providerAuditRoutes.js';
 import { taxUploadTemplateRouter } from './server/routes/taxUploadTemplateRoutes.js';
-import { requireAuth, requireOwner, type AuthenticatedRequest } from './server/auth/middleware.js';
+import {
+  requireAuth,
+  requireOwner,
+  SESSION_COOKIE_NAME,
+  type AuthenticatedRequest,
+} from './server/auth/middleware.js';
+import {
+  inviteLimiter,
+  ocrLimiter,
+  disbursementLimiter,
+  importLimiter,
+  dataWriteLimiter,
+} from './server/auth/rateLimiter.js';
+import { isValidZipCode } from './src/utils/validators.js';
 
 const getCurrentDirname = () => {
   if (typeof __dirname !== 'undefined' && __dirname) return __dirname;
@@ -30,16 +51,212 @@ const DEFAULT_TAXPACK_URL =
   process.env.TAX_PACKAGE_SERVER_URL ||
   '';
 
+const ALLOWED_TAX_CLASSIFICATIONS = new Set([
+  'INDIVIDUAL_SOLE_PROPRIETOR',
+  'C_CORPORATION',
+  'S_CORPORATION',
+  'PARTNERSHIP',
+  'LLC_DISREGARDED',
+  'LLC_C_CORP',
+  'LLC_S_CORP',
+  'LLC_PARTNERSHIP',
+  'OTHER',
+]);
+
+const ALLOWED_RECON_ENTITY_TYPES = new Set([
+  'GENERAL_EXPENSE',
+  'TRAVEL_EXPENSE',
+  'INVOICE',
+  'PAYROLL_RUN',
+  'CONTRACTOR_PAYMENT',
+  'TRANSFER_INTERNAL',
+]);
+
+const ALLOWED_STATE_CODES = new Set([
+  'AL','AK','AZ','AR','CA','CO','CT','DE','DC','FL','GA','HI','ID','IL','IN','IA',
+  'KS','KY','LA','ME','MD','MA','MI','MN','MS','MO','MT','NE','NV','NH','NJ','NM',
+  'NY','NC','ND','OH','OK','OR','PA','RI','SC','SD','TN','TX','UT','VT','VA','WA',
+  'WV','WI','WY',
+]);
+
+const STATE_MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+
+function resolveTrustedBaseUrl(): string {
+  const configured = (process.env.APP_BASE_URL || process.env.PUBLIC_APP_URL || '').trim().replace(/\/+$/, '');
+  if (configured) return configured;
+  if (process.env.NODE_ENV === 'production' && process.env.VERCEL_URL) {
+    return `https://${process.env.VERCEL_URL}`;
+  }
+  return `http://localhost:${process.env.PORT || 3000}`;
+}
+
+function sendSafeError(res: Response, status: number, publicMessage: string, err: unknown, context: string): Response {
+  const correlationId = crypto.randomUUID().slice(0, 8);
+  console.error(`[server:${context}] correlationId=${correlationId}`, err instanceof Error ? err.message : 'unknown error');
+  return res.status(status).json({
+    success: false,
+    error: publicMessage,
+    correlationId,
+  });
+}
+
+function isAllowedTaxPackUrl(candidate: string): boolean {
+  if (!candidate) return false;
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
+    const allowlistRaw = [
+      DEFAULT_TAXPACK_URL,
+      ...(process.env.TAXPACK_ALLOWED_ORIGINS || '').split(','),
+    ]
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (allowlistRaw.length === 0) return false;
+    const allowedOrigins = new Set(
+      allowlistRaw.flatMap((entry) => {
+        try {
+          return [new URL(entry).origin];
+        } catch {
+          return [];
+        }
+      })
+    );
+    return allowedOrigins.has(parsed.origin);
+  } catch {
+    return false;
+  }
+}
+
+function isFutureYearServer(dateOrYear?: string | number | null): boolean {
+  const currentYear = new Date().getUTCFullYear();
+  if (typeof dateOrYear === 'number' && Number.isFinite(dateOrYear)) {
+    return dateOrYear > currentYear;
+  }
+  if (typeof dateOrYear === 'string') {
+    const match = /\b(20\d{2})\b/.exec(dateOrYear);
+    if (match) return Number(match[1]) > currentYear;
+  }
+  return false;
+}
+
+function verifyCsrfOrigin(req: Request, res: Response, next: NextFunction): void {
+  if (!STATE_MUTATING_METHODS.has(req.method)) {
+    next();
+    return;
+  }
+  // Webhooks authenticate via HMAC signature, not browser cookies.
+  if (req.path === '/api/webhooks/stripe') {
+    next();
+    return;
+  }
+  // Enforce Origin/Referer check only when cookie-based auth is present (CSRF surface).
+  const hasSessionCookie = Boolean(req.cookies && req.cookies[SESSION_COOKIE_NAME]);
+  if (!hasSessionCookie) {
+    next();
+    return;
+  }
+
+  const originHeader = req.get('origin');
+  const refererHeader = req.get('referer');
+  const candidate = originHeader || refererHeader;
+  if (!candidate) {
+    // Non-browser API clients without Origin/Referer cannot be cross-site form submits.
+    next();
+    return;
+  }
+
+  try {
+    const candidateOrigin = new URL(candidate).origin;
+    const trustedOrigins = new Set<string>();
+    const trustedBase = resolveTrustedBaseUrl();
+    try {
+      trustedOrigins.add(new URL(trustedBase).origin);
+    } catch {
+      // ignore invalid base url
+    }
+    const host = req.get('host');
+    if (host) {
+      trustedOrigins.add(`${req.protocol}://${host}`);
+      trustedOrigins.add(`https://${host}`);
+      trustedOrigins.add(`http://${host}`);
+    }
+    if (!trustedOrigins.has(candidateOrigin)) {
+      res.status(403).json({
+        success: false,
+        error: 'Cross-site request rejected (CSRF origin mismatch).',
+      });
+      return;
+    }
+  } catch {
+    res.status(403).json({
+      success: false,
+      error: 'Invalid Origin/Referer header.',
+    });
+    return;
+  }
+  next();
+}
+
 export function createServerApp(): express.Express {
   const app = express();
 
-  // Trust reverse proxy (Vercel, AWS ALB, Nginx) for accurate client IP identification
   app.set('trust proxy', 1);
 
-  app.use(express.json({ limit: '50mb' }));
-  app.use(cookieParser());
+  // Security headers + CSP
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    res.setHeader(
+      'Content-Security-Policy',
+      [
+        "default-src 'self'",
+        "base-uri 'self'",
+        "object-src 'none'",
+        "frame-ancestors 'none'",
+        "img-src 'self' data: blob:",
+        "font-src 'self' data: https://fonts.gstatic.com",
+        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+        "script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:",
+        "connect-src 'self' https://api.mercury.com https://backend-sandbox.mercury.com",
+        "worker-src 'self' blob:",
+      ].join('; ')
+    );
+    if (process.env.NODE_ENV === 'production') {
+      res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    }
+    next();
+  });
 
-  // Authentication Endpoints
+  // Disable caching on all API endpoints carrying sensitive financial/PII data
+  app.use('/api', (_req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
+    next();
+  });
+
+  const captureRawBody = (req: any, _res: Response, buf: Buffer) => {
+    req.rawBody = buf.toString('utf8');
+  };
+
+  // Large JSON limits strictly scoped to bulk/upload routes
+  const largeJsonParser = express.json({ limit: '10mb', verify: captureRawBody });
+  app.use('/api/data', largeJsonParser);
+  app.use('/api/expenses/scan-receipt', largeJsonParser);
+  app.use('/api/reconciliation/import', largeJsonParser);
+  app.use('/api/compliance/efw2', largeJsonParser);
+  app.use('/api/tax-packages', largeJsonParser);
+  app.use('/api/companies', largeJsonParser);
+  app.use('/api/webhooks/stripe', express.json({ limit: '1mb', verify: captureRawBody }));
+
+  // Tight default JSON body limit for auth & standard routes
+  app.use(express.json({ limit: '100kb', verify: captureRawBody }));
+  app.use(cookieParser());
+  app.use(verifyCsrfOrigin);
+
+  // Routers
   app.use('/api/auth', authRouter);
   app.use('/api', sutaRouter);
   app.use('/api', nachaRouter);
@@ -48,7 +265,7 @@ export function createServerApp(): express.Express {
   app.use('/api', taxUploadTemplateRouter);
 
   // Serve favicon gracefully
-  app.get(['/favicon.ico', '/favicon.svg'], (req, res) => {
+  app.get(['/favicon.ico', '/favicon.svg'], (_req, res) => {
     const svgPath = path.join(currentDir, 'public', 'favicon.svg');
     if (fs.existsSync(svgPath)) {
       res.type('image/svg+xml').sendFile(svgPath);
@@ -57,407 +274,590 @@ export function createServerApp(): express.Express {
     }
   });
 
-  // API Routes
-  app.get('/api/health', (req, res) => {
+  app.get('/api/health', (_req, res) => {
     res.json({ status: 'ok', time: new Date().toISOString() });
   });
 
-  // Check PostgreSQL / Vercel Postgres Connection Status
-  app.get('/api/postgres/status', async (req, res) => {
+  // Minimal authenticated PostgreSQL status check (no unauthenticated DB probing)
+  app.get('/api/postgres/status', requireAuth, async (_req: AuthenticatedRequest, res) => {
     const connStr = getPostgresConnectionString();
     if (!connStr) {
       return res.json({
         configured: false,
         connected: false,
-        message: 'No POSTGRES_URL or DATABASE_URL environment variable found. App is using persistent browser storage fallback with instant export/import.',
-        help: 'To connect Vercel Postgres, add POSTGRES_URL to your environment variables or Vercel project settings.'
+        message: 'PostgreSQL connection is not configured.',
       });
     }
 
     try {
       const initResult = await initPostgresTables();
-      
-      // Parse safe host and database name without exposing credentials
-      let safeHost = 'configured';
-      let safeDb = 'postgres';
-      try {
-        const parsed = new URL(connStr);
-        safeHost = parsed.hostname;
-        safeDb = parsed.pathname.replace('/', '') || 'postgres';
-      } catch {
-        // ignore parse error
-      }
-
-      const isLocalHost = safeHost === 'localhost' || safeHost === '127.0.0.1';
-      const provider = isLocalHost
-        ? 'Local PostgreSQL'
-        : (safeHost.includes('vercel') ? 'Vercel Postgres' : (safeHost.includes('neon') ? 'Neon Postgres' : 'PostgreSQL Database'));
-
       return res.json({
         configured: true,
         connected: initResult.success,
-        message: initResult.message,
-        tableCounts: initResult.tableCounts,
-        host: safeHost,
-        database: safeDb,
-        provider,
-        isLocal: isLocalHost
+        message: initResult.success ? 'PostgreSQL connected.' : 'Database connection unavailable.',
       });
-    } catch (err: any) {
+    } catch {
       return res.json({
         configured: true,
         connected: false,
-        message: `Database connection error: ${err.message}`,
-        error: err.message
+        message: 'Database connection error.',
       });
     }
   });
 
-  // Initialize / Migrate Postgres Tables (Protected)
-  app.post('/api/postgres/init', requireAuth, requireOwner, async (req, res) => {
+  // Initialize / Verify Postgres Tables (Owner Only)
+  app.post('/api/postgres/init', requireAuth, requireOwner, async (_req, res) => {
     try {
       const result = await initPostgresTables();
-      return res.json(result);
-    } catch (err: any) {
-      return res.status(500).json({ success: false, message: err.message });
+      return res.json({
+        success: result.success,
+        message: result.success ? 'PostgreSQL schema verified.' : 'Database connection unavailable.',
+      });
+    } catch (err: unknown) {
+      return sendSafeError(res, 500, 'Unable to initialize database connection.', err, 'postgres-init');
     }
   });
 
-  // Load All Ledger Data from Postgres (Protected)
-  app.get('/api/data', requireAuth, async (req, res) => {
+  // Load All Ledger Data from Postgres (strict tenant & role scoping)
+  app.get('/api/data', requireAuth, async (req: AuthenticatedRequest, res) => {
+    const companyId = req.membership?.companyId;
+    if (!companyId || req.membership?.status === 'INVITED') {
+      return res.status(403).json({
+        source: 'error',
+        error: 'Active company membership is required to access ledger data.',
+        data: null,
+      });
+    }
+
     const connStr = getPostgresConnectionString();
     if (!connStr) {
-      return res.status(503).json({ source: 'error', error: 'PostgreSQL connection is not configured in environment variables (POSTGRES_URL / DATABASE_URL).', data: null });
+      return res.status(503).json({ source: 'error', error: 'PostgreSQL connection is not configured.', data: null });
     }
 
     try {
       const initResult = await initPostgresTables();
       if (!initResult.success) {
-        return res.status(503).json({ source: 'error', error: `PostgreSQL connection failed: ${initResult.message}`, data: null });
+        return res.status(503).json({ source: 'error', error: 'Database connection unavailable.', data: null });
       }
-      const data = await loadAllDataFromPostgres();
-      return res.json({ source: 'postgres', data });
-    } catch (err: any) {
-      console.error('Error in GET /api/data:', err);
-      return res.status(503).json({ source: 'error', error: err.message, data: null });
-    }
-  });
-
-  // Save All Ledger Data to Postgres (Protected)
-  app.post('/api/data', requireAuth, async (req, res) => {
-    const connStr = getPostgresConnectionString();
-    if (!connStr) {
-      return res.status(503).json({ success: false, error: 'PostgreSQL connection is not configured in environment variables.' });
-    }
-
-    try {
-      const initResult = await initPostgresTables();
-      if (!initResult.success) {
-        return res.status(503).json({ success: false, error: `PostgreSQL connection failed: ${initResult.message}` });
-      }
-      const result = await saveAllDataToPostgres(req.body);
-      return res.json(result);
-    } catch (err: any) {
-      console.error('Error in POST /api/data:', err);
-      return res.status(503).json({ success: false, error: err.message });
-    }
-  });
-
-  // Mercury Bank API Integration Routes (Owner Only)
-  app.post('/api/mercury/test-connection', requireAuth, requireOwner, async (req, res) => {
-    try {
-      const { apiKey, environment } = req.body;
-      const { fetchMercuryAccounts } = await import('./server/services/mercuryService.js');
-      const accounts = await fetchMercuryAccounts(apiKey, environment || 'SANDBOX');
-      return res.json({ success: true, accounts });
-    } catch (err: any) {
-      return res.status(400).json({ success: false, error: err.message });
-    }
-  });
-
-  app.post('/api/mercury/disburse-tax', requireAuth, requireOwner, async (req, res) => {
-    try {
-      const { apiKey, environment, accountId, task, company } = req.body;
-
-      if (task && (task.status === 'FILED' || task.confirmationNumber)) {
-        return res.status(400).json({
-          success: false,
-          error: `Tax return (${task.formIdentifier || task.title}) has already been marked as paid and filed with confirmation ref ${task.confirmationNumber || 'LOGGED'}. Duplicate ACH disbursements are blocked.`
+      const data = await loadAllDataFromPostgres(companyId);
+      if (data && req.membership?.role !== 'OWNER') {
+        const userEmail = (req.user?.email || '').toLowerCase();
+        const ownEmployees = Array.isArray(data.employees)
+          ? data.employees
+              .filter((e: any) => e?.email && e.email.toLowerCase() === userEmail)
+              .map(({ ssnEncrypted: _ssnEnc, routingNumber: _r, accountNumber: _a, ...rest }: any) => rest)
+          : [];
+        const ownIds = new Set(ownEmployees.map((e: any) => e.id));
+        const stripCompanyForEmployee = (c: any) => {
+          if (!c) return null;
+          return {
+            id: c.id,
+            name: c.name,
+            address: c.address,
+            city: c.city,
+            state: c.state,
+            zip: c.zip,
+            payFrequency: c.payFrequency,
+          };
+        };
+        return res.json({
+          source: 'postgres',
+          data: {
+            org: stripCompanyForEmployee(data.org),
+            company: stripCompanyForEmployee(data.company),
+            employees: ownEmployees,
+            payStubs: Array.isArray(data.payStubs) ? data.payStubs.filter((s: any) => ownIds.has(s.employeeId)) : [],
+            timesheets: Array.isArray(data.timesheets) ? data.timesheets.filter((t: any) => ownIds.has(t.employeeId)) : [],
+            mileageLogs: Array.isArray(data.mileageLogs) ? data.mileageLogs.filter((m: any) => ownIds.has(m.employeeId)) : [],
+            travelExpenses: Array.isArray(data.travelExpenses) ? data.travelExpenses.filter((t: any) => ownIds.has(t.employeeId)) : [],
+            taxYears: Array.isArray(data.taxYears) ? data.taxYears : [],
+            activeTaxYear: data.activeTaxYear,
+            payScheduleConfigs: Array.isArray(data.payScheduleConfigs) ? data.payScheduleConfigs : [],
+            calendarPeriods: Array.isArray(data.calendarPeriods) ? data.calendarPeriods : [],
+            generalExpenses: [],
+            payrollRuns: [],
+            complianceTasks: [],
+            auditLogs: [],
+            customers: [],
+            invoices: [],
+            w9Records: [],
+            contractorPayments: [],
+            bankBatches: [],
+            bankTransactions: [],
+          },
         });
       }
+      return res.json({ source: 'postgres', data });
+    } catch (err: unknown) {
+      return sendSafeError(res, 503, 'Unable to load ledger data.', err, 'get-data');
+    }
+  });
 
-      const { disburseMercuryTaxPayment } = await import('./server/services/mercuryService.js');
-      const { buildFederal941TXP, buildPaStateSitTXP } = await import('./server/services/txpGenerator.js');
+  // Save All Ledger Data to Postgres (Owner Only, rate-limited, tenant-checked, validated)
+  app.post('/api/data', requireAuth, requireOwner, dataWriteLimiter, async (req: AuthenticatedRequest, res) => {
+    const companyId = req.membership?.companyId;
+    if (!companyId) {
+      return res.status(403).json({ success: false, error: 'Missing active company context.' });
+    }
+    const connStr = getPostgresConnectionString();
+    if (!connStr) {
+      return res.status(503).json({ success: false, error: 'PostgreSQL connection is not configured.' });
+    }
 
-      let txpAddenda = '';
-      if (task.jurisdiction === 'FEDERAL_IRS') {
-        txpAddenda = buildFederal941TXP(company.ein || '000000000', task.dueDate, task.amountDue);
-      } else if (task.jurisdiction === 'PA_MYPATH_SIT') {
-        txpAddenda = buildPaStateSitTXP(company.stateTaxId || '00000000', task.dueDate, task.amountDue);
+    try {
+      const initResult = await initPostgresTables();
+      if (!initResult.success) {
+        return res.status(503).json({ success: false, error: 'Database connection unavailable.' });
+      }
+      const result = await saveAllDataToPostgres(req.body, companyId);
+      if (!result.success) {
+        const status = result.error?.includes('Cross-tenant') ? 403 : 400;
+        return res.status(status).json(result);
+      }
+      return res.json(result);
+    } catch (err: unknown) {
+      return sendSafeError(res, 503, 'Unable to save ledger data.', err, 'post-data');
+    }
+  });
+
+  // Mercury Bank API Integration Routes (Owner Only, rate-limited)
+  app.post('/api/mercury/test-connection', requireAuth, requireOwner, disbursementLimiter, async (req: AuthenticatedRequest, res) => {
+    try {
+      const companyId = req.membership?.companyId;
+      if (!companyId) {
+        return res.status(403).json({ success: false, error: 'Missing active company context.' });
+      }
+      const bankDetails = await getCompanyBankDetails(companyId);
+      const env: 'SANDBOX' | 'PRODUCTION' = bankDetails?.mercuryEnvironment || (req.body?.environment === 'PRODUCTION' ? 'PRODUCTION' : 'SANDBOX');
+      const incomingKey = typeof req.body?.apiKey === 'string' && req.body.apiKey.trim() && !/[•*]{2,}/.test(req.body.apiKey)
+        ? req.body.apiKey.trim()
+        : null;
+      const apiKey = incomingKey || (await getCompanyMercuryApiKey(companyId));
+      if (!apiKey) {
+        return res.status(400).json({ success: false, error: 'Mercury API key is required.' });
+      }
+      const { fetchMercuryAccounts } = await import('./server/services/mercuryService.js');
+      const accounts = await fetchMercuryAccounts(apiKey, env);
+      return res.json({ success: true, accounts });
+    } catch (err: unknown) {
+      return sendSafeError(res, 400, 'Mercury connection test failed.', err, 'mercury-test');
+    }
+  });
+
+  // Authoritative DB-backed tax remittance disbursement (prevents spoofed amounts/tasks/future-year bypass)
+  app.post('/api/mercury/disburse-tax', requireAuth, requireOwner, disbursementLimiter, async (req: AuthenticatedRequest, res) => {
+    try {
+      const companyId = req.membership?.companyId;
+      if (!companyId) {
+        return res.status(403).json({ success: false, error: 'Missing active company context.' });
+      }
+      const taskId = typeof req.body?.taskId === 'string' ? req.body.taskId.trim() : (typeof req.body?.task?.id === 'string' ? req.body.task.id.trim() : '');
+      if (!taskId) {
+        return res.status(400).json({ success: false, error: 'Valid taskId is required for tax disbursement.' });
       }
 
-      const result = await disburseMercuryTaxPayment(apiKey, environment || 'SANDBOX', {
-        accountId,
-        amount: task.amountDue,
-        paymentMethod: 'ach',
-        recipientName: task.jurisdiction === 'FEDERAL_IRS' ? 'IRS EFTPS Payroll Tax' : 'PA Dept of Revenue Withholding',
-        paymentReference: task.title || 'Tax Remittance',
-        txpAddenda,
+      const { prisma } = await import('./server/prisma.js');
+      const dbTask = await prisma.complianceTask.findFirst({ where: { id: taskId, companyId } });
+      if (!dbTask) {
+        return res.status(404).json({ success: false, error: 'Compliance task not found for this company.' });
+      }
+      if (dbTask.status === 'FILED' || dbTask.confirmationNumber) {
+        return res.status(409).json({
+          success: false,
+          error: 'Tax return has already been marked as paid and filed. Duplicate ACH disbursements are blocked.',
+        });
+      }
+      if (isFutureYearServer(dbTask.dueDate) || isFutureYearServer(dbTask.taxPeriodLabel)) {
+        return res.status(400).json({
+          success: false,
+          error: 'Disbursement blocked: tax period falls in a future tax year.',
+        });
+      }
+      const amountDue = Number(dbTask.amountDue);
+      if (!Number.isFinite(amountDue) || amountDue <= 0) {
+        return res.status(400).json({ success: false, error: 'Tax task amount due must be a finite positive amount.' });
+      }
+
+      const bankDetails = await getCompanyBankDetails(companyId);
+      const apiKey = await getCompanyMercuryApiKey(companyId);
+      if (!apiKey) {
+        return res.status(400).json({ success: false, error: 'Mercury API key is not configured for this company.' });
+      }
+      const env = bankDetails?.mercuryEnvironment || 'SANDBOX';
+      const accountId = bankDetails?.mercuryAccountId || undefined;
+
+      // Atomically lock task before initiating transfer to prevent concurrent duplicate ACH
+      const claim = await prisma.complianceTask.updateMany({
+        where: { id: taskId, companyId, status: { notIn: ['FILED', 'DISBURSING'] }, confirmationNumber: null },
+        data: { status: 'DISBURSING' },
       });
-
-      return res.json({ success: true, ...result });
-    } catch (err: any) {
-      return res.status(400).json({ success: false, error: err.message });
-    }
-  });
-
-  // Encrypt Employee Full 9-Digit SSN at rest (Owner Only)
-  app.post('/api/employees/encrypt-ssn', requireAuth, requireOwner, async (req: AuthenticatedRequest, res) => {
-    try {
-      const { ssn } = req.body;
-      const { encryptTIN, isValidTIN, normalizeTIN } = await import('taxshield-ledger-core');
-      const clean = normalizeTIN(String(ssn || ''));
-      if (!isValidTIN(clean)) {
-        return res.status(400).json({ success: false, error: 'Please enter a valid 9-digit SSN (XXX-XX-XXXX).' });
-      }
-      const ssnEncrypted = encryptTIN(clean);
-      return res.json({ success: true, ssnEncrypted, ssnLastFour: clean.slice(-4) });
-    } catch (err: any) {
-      return res.status(400).json({ success: false, error: err.message || 'Failed to encrypt SSN.' });
-    }
-  });
-
-  // Generate SSA EFW2 512-byte W-2 Batch with Server-Side Decrypted SSNs (Owner Only)
-  app.post('/api/compliance/efw2', requireAuth, requireOwner, async (req: AuthenticatedRequest, res) => {
-    try {
-      const { org, employees, payStubs, taxYear } = req.body;
-      const { decryptTIN, generateEfw2Batch } = await import('taxshield-ledger-core');
-      const decryptedSsnMap: Record<string, string> = {};
-      for (const emp of employees || []) {
-        if (emp?.id && emp?.ssnEncrypted) {
-          try {
-            decryptedSsnMap[emp.id] = decryptTIN(emp.ssnEncrypted);
-          } catch {
-            // Leave unmapped so efw2Generator emits a clear warning for this employee
-          }
-        }
-      }
-      const batch = generateEfw2Batch(org, employees || [], payStubs || [], Number(taxYear) || new Date().getFullYear(), decryptedSsnMap);
-      return res.json({ success: true, ...batch });
-    } catch (err: any) {
-      return res.status(400).json({ success: false, error: err.message || 'Failed to generate EFW2 batch.' });
-    }
-  });
-
-  app.post('/api/mercury/disburse-salary', requireAuth, requireOwner, async (req: AuthenticatedRequest, res) => {
-    try {
-      const { apiKey, environment, accountId, payStubId, employeeName, routingNumber, accountNumber, accountType, amount, paymentReference } = req.body;
-      if (!apiKey || !amount || Number(amount) <= 0) {
-        return res.status(400).json({ success: false, error: 'Mercury API key and positive salary amount are required.' });
-      }
-      if (!routingNumber || !accountNumber) {
-        return res.status(400).json({ success: false, error: `Employee ${employeeName || ''} is missing bank routing or account number.` });
+      if (claim.count !== 1) {
+        return res.status(409).json({ success: false, error: 'Tax task is already being disbursed or has been filed.' });
       }
 
-      const { disburseMercurySalaryPayment } = await import('./server/services/mercuryService.js');
+      const { disburseMercuryTaxPayment, deriveMercuryIdempotencyKey } = await import('./server/services/mercuryService.js');
+      const { buildFederal941TXP, buildPaStateSitTXP } = await import('./server/services/txpGenerator.js');
       const { recordAuditLog } = await import('./src/lib/audit.js');
 
-      const result = await disburseMercurySalaryPayment(apiKey, environment || 'SANDBOX', {
-        accountId,
-        amount: Number(amount),
-        paymentMethod: 'ach',
-        recipientName: employeeName || 'Employee Payroll',
-        recipientRoutingNumber: String(routingNumber),
-        recipientAccountNumber: String(accountNumber),
-        recipientAccountType: accountType === 'SAVINGS' ? 'personalSavings' : 'personalChecking',
-        paymentReference: paymentReference || 'Payroll Net Pay',
-      });
+      let txpAddenda = '';
+      try {
+        if (dbTask.jurisdiction === 'FEDERAL_IRS') {
+          txpAddenda = buildFederal941TXP(bankDetails?.ein || '', dbTask.dueDate, amountDue);
+        } else if (dbTask.jurisdiction === 'PA_MYPATH_SIT') {
+          txpAddenda = buildPaStateSitTXP(bankDetails?.stateTaxId || '', dbTask.dueDate, amountDue);
+        }
 
-      const companyId = req.membership!.companyId;
-      await recordAuditLog({
-        companyId,
-        actorId: req.user!.id,
-        action: 'UPDATE',
-        entityType: 'PayStub',
-        entityId: payStubId || result.transferId,
-        newState: {
-          event: 'MERCURY_SALARY_DISBURSED',
-          transferId: result.transferId,
-          status: result.status,
-          amount: result.amount,
-          employeeName: employeeName || 'Employee Payroll',
-        },
-        reason: 'Employee net pay disbursed via Mercury ACH API',
-      });
+        const idempotencyKey = deriveMercuryIdempotencyKey('tax', companyId, taskId, Math.round(amountDue * 100));
+        const result = await disburseMercuryTaxPayment(apiKey, env, {
+          accountId,
+          amount: amountDue,
+          idempotencyKey,
+          paymentMethod: 'ach',
+          recipientName: dbTask.jurisdiction === 'FEDERAL_IRS' ? 'IRS EFTPS Payroll Tax' : 'PA Dept of Revenue Withholding',
+          paymentReference: dbTask.title || 'Tax Remittance',
+          txpAddenda,
+        });
 
-      return res.json({ success: true, ...result });
-    } catch (err: any) {
-      return res.status(400).json({ success: false, error: err.message });
+        await prisma.complianceTask.update({
+          where: { id: taskId },
+          data: {
+            status: 'FILED',
+            confirmationNumber: result.transferId,
+            filedDate: new Date().toISOString().slice(0, 10),
+          },
+        });
+
+        await recordAuditLog({
+          companyId,
+          actorId: req.user!.id,
+          action: 'UPDATE',
+          entityType: 'ComplianceTask',
+          entityId: taskId,
+          newState: {
+            event: 'MERCURY_TAX_DISBURSED',
+            transferId: result.transferId,
+            status: result.status,
+            amount: result.amount,
+          },
+          reason: 'Tax remittance disbursed via Mercury ACH API',
+        });
+
+        return res.json({ success: true, ...result });
+      } catch (disburseErr) {
+        await prisma.complianceTask.updateMany({
+          where: { id: taskId, companyId, status: 'DISBURSING' },
+          data: { status: dbTask.status },
+        }).catch(() => {});
+        throw disburseErr;
+      }
+    } catch (err: unknown) {
+      return sendSafeError(res, 400, 'Tax disbursement failed.', err, 'mercury-disburse-tax');
+    }
+  });
+
+  // Authoritative DB-backed employee salary disbursement (decrypts enc:v1: bank fields server-side)
+  app.post('/api/mercury/disburse-salary', requireAuth, requireOwner, disbursementLimiter, async (req: AuthenticatedRequest, res) => {
+    try {
+      const companyId = req.membership?.companyId;
+      if (!companyId) {
+        return res.status(403).json({ success: false, error: 'Missing active company context.' });
+      }
+      const payStubId = typeof req.body?.payStubId === 'string' ? req.body.payStubId.trim() : '';
+      if (!payStubId) {
+        return res.status(400).json({ success: false, error: 'Valid payStubId is required for salary disbursement.' });
+      }
+
+      const { prisma } = await import('./server/prisma.js');
+      const dbStub = await prisma.payStub.findFirst({
+        where: { id: payStubId, payrollRun: { companyId } },
+        include: { payrollRun: true },
+      });
+      if (!dbStub) {
+        return res.status(404).json({ success: false, error: 'Pay stub not found for this company.' });
+      }
+      if (dbStub.disbursementStatus === 'PAID' || dbStub.disbursementStatus === 'DISBURSING') {
+        return res.status(409).json({ success: false, error: 'Salary for this pay stub has already been disbursed or is in progress.' });
+      }
+      if (isFutureYearServer(dbStub.payDate)) {
+        return res.status(400).json({ success: false, error: 'Disbursement blocked: pay date falls in a future tax year.' });
+      }
+
+      const amount = Number(dbStub.netPay);
+      if (!Number.isFinite(amount) || amount <= 0) {
+        return res.status(400).json({ success: false, error: 'Pay stub net pay must be a finite positive amount.' });
+      }
+
+      const empBank = await getEmployeeBankDetails(companyId, dbStub.employeeId);
+      if (!empBank || !empBank.routingNumber || !empBank.accountNumber) {
+        return res.status(400).json({ success: false, error: 'Employee is missing encrypted bank routing or account number.' });
+      }
+
+      const companyBank = await getCompanyBankDetails(companyId);
+      const apiKey = await getCompanyMercuryApiKey(companyId);
+      if (!apiKey) {
+        return res.status(400).json({ success: false, error: 'Mercury API key is not configured for this company.' });
+      }
+
+      const claim = await prisma.payStub.updateMany({
+        where: { id: payStubId, disbursementStatus: { notIn: ['PAID', 'DISBURSING'] } },
+        data: { disbursementStatus: 'DISBURSING' },
+      });
+      if (claim.count !== 1) {
+        return res.status(409).json({ success: false, error: 'Salary disbursement already in progress or completed.' });
+      }
+
+      const { disburseMercurySalaryPayment, deriveMercuryIdempotencyKey } = await import('./server/services/mercuryService.js');
+      const { recordAuditLog } = await import('./src/lib/audit.js');
+      const employeeName = `${empBank.firstName} ${empBank.lastName}`.trim() || 'Employee Payroll';
+
+      try {
+        const idempotencyKey = deriveMercuryIdempotencyKey('sal', companyId, payStubId, Math.round(amount * 100));
+        const result = await disburseMercurySalaryPayment(apiKey, companyBank?.mercuryEnvironment || 'SANDBOX', {
+          accountId: companyBank?.mercuryAccountId || undefined,
+          amount,
+          idempotencyKey,
+          paymentMethod: 'ach',
+          recipientName: employeeName,
+          recipientRoutingNumber: empBank.routingNumber,
+          recipientAccountNumber: empBank.accountNumber,
+          recipientAccountType: empBank.accountType === 'SAVINGS' ? 'personalSavings' : 'personalChecking',
+          paymentReference: typeof req.body?.paymentReference === 'string' && req.body.paymentReference.trim()
+            ? req.body.paymentReference.trim().slice(0, 80)
+            : 'Payroll Net Pay',
+        });
+
+        await prisma.payStub.update({
+          where: { id: payStubId },
+          data: {
+            disbursementStatus: 'PAID',
+            achTraceRef: result.transferId,
+            paidAt: new Date(),
+          },
+        });
+
+        await recordAuditLog({
+          companyId,
+          actorId: req.user!.id,
+          action: 'UPDATE',
+          entityType: 'PayStub',
+          entityId: payStubId,
+          newState: {
+            event: 'MERCURY_SALARY_DISBURSED',
+            transferId: result.transferId,
+            status: result.status,
+            amount: result.amount,
+          },
+          reason: 'Employee net pay disbursed via Mercury ACH API',
+        });
+
+        return res.json({ success: true, ...result });
+      } catch (disburseErr) {
+        await prisma.payStub.updateMany({
+          where: { id: payStubId, disbursementStatus: 'DISBURSING' },
+          data: { disbursementStatus: dbStub.disbursementStatus },
+        }).catch(() => {});
+        throw disburseErr;
+      }
+    } catch (err: unknown) {
+      return sendSafeError(res, 400, 'Salary disbursement failed.', err, 'mercury-disburse-salary');
     }
   });
 
   // Encrypt Employee Full 9-Digit SSN at rest (Owner Only)
   app.post('/api/employees/encrypt-ssn', requireAuth, requireOwner, async (req: AuthenticatedRequest, res) => {
     try {
-      const { ssn } = req.body;
+      const { ssn } = req.body ?? {};
+      if (typeof ssn !== 'string' || !ssn.trim()) {
+        return res.status(400).json({ success: false, error: 'A valid 9-digit SSN is required.' });
+      }
       const { encryptTIN, isValidTIN, normalizeTIN } = await import('taxshield-ledger-core');
-      const clean = normalizeTIN(String(ssn || ''));
-      if (!isValidTIN(clean)) {
+      const clean = normalizeTIN(ssn);
+      if (!isValidTIN(clean, 'SSN')) {
         return res.status(400).json({ success: false, error: 'Please enter a valid 9-digit SSN (XXX-XX-XXXX).' });
       }
       const ssnEncrypted = encryptTIN(clean);
       return res.json({ success: true, ssnEncrypted, ssnLastFour: clean.slice(-4) });
-    } catch (err: any) {
-      return res.status(400).json({ success: false, error: err.message || 'Failed to encrypt SSN.' });
+    } catch (err: unknown) {
+      return sendSafeError(res, 400, 'Failed to encrypt SSN.', err, 'encrypt-ssn');
     }
   });
 
   // Generate SSA EFW2 512-byte W-2 Batch with Server-Side Decrypted SSNs (Owner Only)
   app.post('/api/compliance/efw2', requireAuth, requireOwner, async (req: AuthenticatedRequest, res) => {
     try {
-      const { org, employees, payStubs, taxYear } = req.body;
+      const { org, employees, payStubs, taxYear } = req.body ?? {};
+      const companyId = req.membership?.companyId;
+      if (!companyId) {
+        return res.status(403).json({ success: false, error: 'Missing active company context.' });
+      }
+      const parsedYear = taxYear !== undefined ? Number(taxYear) : new Date().getUTCFullYear();
+      if (!Number.isInteger(parsedYear) || parsedYear < 2000 || parsedYear > 2100) {
+        return res.status(400).json({ success: false, error: 'Invalid taxYear parameter.' });
+      }
+      const { prisma } = await import('./server/prisma.js');
       const { decryptTIN, generateEfw2Batch } = await import('taxshield-ledger-core');
+      const dbEmployees = await prisma.employee.findMany({
+        where: { companyId },
+        select: { id: true, ssnEncrypted: true },
+      });
       const decryptedSsnMap: Record<string, string> = {};
-      for (const emp of employees || []) {
-        if (emp?.id && emp?.ssnEncrypted) {
+      for (const dbEmp of dbEmployees) {
+        if (dbEmp?.id && dbEmp?.ssnEncrypted) {
           try {
-            decryptedSsnMap[emp.id] = decryptTIN(emp.ssnEncrypted);
+            decryptedSsnMap[dbEmp.id] = decryptTIN(dbEmp.ssnEncrypted);
           } catch {
-            // Leave unmapped so efw2Generator emits a clear warning for this employee
+            // Leave unmapped so efw2Generator emits a warning / fails loudly
           }
         }
       }
-      const batch = generateEfw2Batch(org, employees || [], payStubs || [], Number(taxYear) || new Date().getFullYear(), decryptedSsnMap);
+      const batch = generateEfw2Batch(org, Array.isArray(employees) ? employees : [], Array.isArray(payStubs) ? payStubs : [], parsedYear, decryptedSsnMap);
       return res.json({ success: true, ...batch });
-    } catch (err: any) {
-      return res.status(400).json({ success: false, error: err.message || 'Failed to generate EFW2 batch.' });
+    } catch (err: unknown) {
+      return sendSafeError(res, 400, 'Failed to generate EFW2 batch.', err, 'efw2');
     }
   });
 
-  // Receipt OCR Extraction Endpoint (Protected)
-  // Extracts vendor, date, total, subtotal, tax, and suggested Schedule C category.
-  // ALWAYS returns with status: 'unconfirmed' for mandatory user confirmation.
-  app.post('/api/expenses/scan-receipt', requireAuth, async (req: AuthenticatedRequest, res) => {
+  // Receipt OCR Extraction Endpoint (Protected, rate-limited)
+  app.post('/api/expenses/scan-receipt', requireAuth, ocrLimiter, async (req: AuthenticatedRequest, res) => {
     try {
-      const { rawText, base64Data, fileName, fileUrl } = req.body;
+      const { rawText, base64Data, fileName, fileUrl } = req.body ?? {};
       if (!rawText && !base64Data && !fileUrl) {
         return res.status(400).json({
           success: false,
-          error: 'Please provide rawText, base64Data, or a receipt file to scan.',
+          error: 'Please provide rawText, base64Data, or a receipt data URI to scan.',
         });
+      }
+      // Reject non-data URLs at the route boundary too (defense-in-depth with ocrService.ts)
+      if (fileUrl !== undefined && fileUrl !== null && fileUrl !== '') {
+        if (typeof fileUrl !== 'string' || !/^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=\s]+$/i.test(fileUrl)) {
+          return res.status(400).json({
+            success: false,
+            error: 'Only base64 image data URIs (png, jpeg, webp) are accepted for fileUrl.',
+          });
+        }
       }
 
       const { processReceiptScan } = await import('taxshield-ledger-core');
       const scanResult = await processReceiptScan({
-        rawText,
-        base64Data,
-        fileName,
-        fileUrl,
+        rawText: typeof rawText === 'string' ? rawText : undefined,
+        base64Data: typeof base64Data === 'string' ? base64Data : undefined,
+        fileName: typeof fileName === 'string' ? fileName : undefined,
+        fileUrl: typeof fileUrl === 'string' ? fileUrl : undefined,
       });
 
       return res.json({ success: true, result: scanResult });
-    } catch (err: any) {
-      return res.status(500).json({ success: false, error: err.message || 'Receipt scan failed.' });
+    } catch (err: unknown) {
+      return sendSafeError(res, 500, 'Receipt scan failed.', err, 'scan-receipt');
     }
   });
 
-  // Stripe Webhook Endpoint (Receives checkout.session.completed)
+  // Stripe Webhook Endpoint (fails closed without valid signature)
   app.post('/api/webhooks/stripe', async (req, res) => {
     try {
       const signature = (req.headers['stripe-signature'] as string) || '';
       const webhookSecret = process.env.STRIPE_WEBHOOK_SECRET || '';
-      const payloadString = JSON.stringify(req.body);
+      const rawBody = typeof (req as any).rawBody === 'string' ? (req as any).rawBody : '';
+
+      if (!webhookSecret) {
+        return res.status(503).json({ error: 'Stripe webhook secret is not configured' });
+      }
+      if (!signature) {
+        return res.status(400).json({ error: 'Missing Stripe-Signature header' });
+      }
 
       const { verifyStripeSignature, processStripeCheckoutCompleted } = await import('taxshield-ledger-core');
-
-      // Verify signature if secret configured
-      if (webhookSecret && signature) {
-        const isValid = verifyStripeSignature(payloadString, signature, webhookSecret);
-        if (!isValid) {
-          return res.status(400).json({ error: 'Invalid Stripe signature' });
-        }
+      const isValid = verifyStripeSignature(rawBody, signature, webhookSecret);
+      if (!isValid) {
+        return res.status(400).json({ error: 'Invalid Stripe signature' });
       }
 
       const event = req.body;
-      if (event.type === 'checkout.session.completed' || event.type === 'payment_intent.succeeded') {
+      if (event?.type === 'checkout.session.completed' || event?.type === 'payment_intent.succeeded') {
         const session = event.data?.object || event;
-        const result = await processStripeCheckoutCompleted(event.id || `evt_${Date.now()}`, session);
+        if (event.type === 'checkout.session.completed' && session.payment_status !== 'paid') {
+          return res.json({ received: true, message: 'Deferred settlement: payment not yet paid.' });
+        }
+        const result = await processStripeCheckoutCompleted(String(event.id || `evt_${Date.now()}`), session);
         return res.json({ received: true, result });
       }
 
-      return res.json({ received: true, message: `Ignored event type: ${event.type}` });
-    } catch (err: any) {
-      console.error('Error in Stripe webhook:', err);
-      return res.status(500).json({ error: err.message });
+      return res.json({ received: true, message: 'Event type ignored.' });
+    } catch (err: unknown) {
+      return sendSafeError(res, 500, 'Webhook processing failed.', err, 'stripe-webhook');
     }
   });
 
-  // Stateful W-9 Token Store
-  const w9Tokens = new Map<string, {
-    tokenHash: string;
-    companyId: string;
-    employeeId: string;
-    contractorName: string;
-    companyName: string;
-    expiresAt: string;
-    used: boolean;
-  }>();
-
-  // POST /api/contractors/invite-w9 — Generate single-use secure invite link (Owner only)
-  app.post('/api/contractors/invite-w9', requireAuth, requireOwner, async (req: AuthenticatedRequest, res) => {
+  // POST /api/contractors/invite-w9 — Owner-only; verifies employeeId belongs to companyId
+  app.post('/api/contractors/invite-w9', requireAuth, requireOwner, inviteLimiter, async (req: AuthenticatedRequest, res) => {
     try {
-      const { employeeId, contractorName } = req.body;
-      const companyId = req.membership?.companyId || 'comp_main';
-      const companyName = req.body.companyName || 'My Company';
+      const { employeeId, contractorName } = req.body ?? {};
+      const companyId = req.membership?.companyId;
+      if (!companyId || typeof employeeId !== 'string' || !employeeId.trim()) {
+        return res.status(400).json({ success: false, error: 'Active company context and valid employeeId are required.' });
+      }
+
+      const { prisma } = await import('./server/prisma.js');
+      const employee = await prisma.employee.findFirst({
+        where: { id: employeeId.trim(), companyId },
+        select: { id: true, firstName: true, lastName: true },
+      });
+      if (!employee) {
+        return res.status(404).json({ success: false, error: 'Contractor not found in this company.' });
+      }
+
+      const company = await prisma.company.findUnique({ where: { id: companyId }, select: { name: true } });
+      const companyName = company?.name || 'My Company';
+      const resolvedContractorName =
+        typeof contractorName === 'string' && contractorName.trim()
+          ? contractorName.trim().slice(0, 150)
+          : `${employee.firstName} ${employee.lastName}`.trim() || 'Contractor';
 
       const { generateW9TokenPair } = await import('taxshield-ledger-core');
       const { rawToken, tokenHash } = generateW9TokenPair();
-      const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+      const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
 
-      w9Tokens.set(tokenHash, {
-        tokenHash,
-        companyId,
-        employeeId,
-        contractorName: contractorName || 'Contractor',
-        companyName,
-        expiresAt,
-        used: false,
+      await prisma.w9InviteToken.create({
+        data: {
+          tokenHash,
+          companyId,
+          employeeId: employee.id,
+          contractorName: resolvedContractorName,
+          companyName,
+          expiresAt,
+        },
       });
 
-      const inviteUrl = `${req.protocol}://${req.get('host')}/onboard/w9?token=${rawToken}`;
+      const inviteUrl = `${resolveTrustedBaseUrl()}/onboard/w9?token=${encodeURIComponent(rawToken)}`;
       return res.json({
         success: true,
         tokenHash,
-        rawToken,
         inviteUrl,
-        expiresAt,
+        expiresAt: expiresAt.toISOString(),
       });
-    } catch (err: any) {
-      return res.status(500).json({ success: false, error: err.message });
+    } catch (err: unknown) {
+      return sendSafeError(res, 500, 'Unable to create W-9 invitation.', err, 'invite-w9');
     }
   });
 
-  // GET /api/onboard/w9/verify — Public token verification endpoint
-  app.get('/api/onboard/w9/verify', async (req, res) => {
+  // GET /api/onboard/w9/verify — Public verification (no internal IDs exposed)
+  app.get('/api/onboard/w9/verify', inviteLimiter, async (req, res) => {
     try {
-      const rawToken = req.query.token as string;
+      const rawToken = typeof req.query.token === 'string' ? req.query.token : '';
       if (!rawToken) {
         return res.status(400).json({ valid: false, error: 'Invite token is required' });
       }
 
-      const crypto = await import('crypto');
       const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
-      const tokenRecord = w9Tokens.get(tokenHash);
+      const { prisma } = await import('./server/prisma.js');
+      const tokenRecord = await prisma.w9InviteToken.findUnique({ where: { tokenHash } });
 
       if (!tokenRecord) {
         return res.status(404).json({ valid: false, error: 'Invalid or unrecognized invitation token' });
       }
-
-      if (tokenRecord.used) {
+      if (tokenRecord.usedAt) {
         return res.status(410).json({ valid: false, error: 'This Form W-9 invitation link has already been used and certified' });
       }
-
-      if (new Date(tokenRecord.expiresAt) < new Date()) {
+      if (tokenRecord.expiresAt.getTime() < Date.now()) {
         return res.status(410).json({ valid: false, error: 'This Form W-9 invitation link has expired (7-day validity exceeded)' });
       }
 
@@ -465,16 +865,14 @@ export function createServerApp(): express.Express {
         valid: true,
         contractorName: tokenRecord.contractorName,
         companyName: tokenRecord.companyName,
-        companyId: tokenRecord.companyId,
-        employeeId: tokenRecord.employeeId,
       });
-    } catch (err: any) {
-      return res.status(500).json({ valid: false, error: err.message });
+    } catch (err: unknown) {
+      return sendSafeError(res, 500, 'Unable to verify invitation token.', err, 'w9-verify');
     }
   });
 
-  // POST /api/onboard/w9/submit — Public Form W-9 certification submission
-  app.post('/api/onboard/w9/submit', async (req, res) => {
+  // POST /api/onboard/w9/submit — Public W-9 submission with strict server-side validation & redacted response
+  app.post('/api/onboard/w9/submit', inviteLimiter, async (req, res) => {
     try {
       const {
         token,
@@ -487,44 +885,107 @@ export function createServerApp(): express.Express {
         state,
         zipCode,
         certifiedSignature,
-      } = req.body;
+      } = req.body ?? {};
 
-      if (!token || !tin || !certifiedSignature || !address || !city || !state || !zipCode) {
+      if (
+        typeof token !== 'string' || !token.trim() ||
+        typeof tin !== 'string' || !tin.trim() ||
+        typeof certifiedSignature !== 'string' || !certifiedSignature.trim() ||
+        typeof address !== 'string' || !address.trim() ||
+        typeof city !== 'string' || !city.trim() ||
+        typeof state !== 'string' || !state.trim() ||
+        typeof zipCode !== 'string' || !zipCode.trim()
+      ) {
         return res.status(400).json({ success: false, error: 'Missing required Form W-9 certification fields' });
       }
 
-      const crypto = await import('crypto');
-      const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
-      const tokenRecord = w9Tokens.get(tokenHash);
-
-      if (!tokenRecord || tokenRecord.used) {
-        return res.status(400).json({ success: false, error: 'Invite token is invalid or has already been used' });
+      const normTinType = String(tinType || 'SSN').toUpperCase();
+      if (normTinType !== 'SSN' && normTinType !== 'EIN') {
+        return res.status(400).json({ success: false, error: 'tinType must be SSN or EIN.' });
+      }
+      const normTaxClass = String(taxClassification || 'INDIVIDUAL_SOLE_PROPRIETOR').toUpperCase();
+      if (!ALLOWED_TAX_CLASSIFICATIONS.has(normTaxClass)) {
+        return res.status(400).json({ success: false, error: 'Invalid taxClassification value.' });
+      }
+      const normState = state.trim().toUpperCase();
+      if (!ALLOWED_STATE_CODES.has(normState)) {
+        return res.status(400).json({ success: false, error: 'Invalid 2-letter US state code.' });
+      }
+      if (!isValidZipCode(zipCode.trim())) {
+        return res.status(400).json({ success: false, error: 'Invalid ZIP code format.' });
       }
 
-      const { certifyFormW9 } = await import('taxshield-ledger-core');
-      const w9Record = await certifyFormW9({
-        companyId: tokenRecord.companyId,
-        employeeId: tokenRecord.employeeId,
-        businessName,
-        taxClassification,
-        tinType,
-        tin,
-        address,
-        city,
-        state,
-        zipCode,
-        certifiedSignature,
-        ipAddress: req.ip,
+      const { isValidTIN, normalizeTIN, certifyFormW9 } = await import('taxshield-ledger-core');
+      const cleanTin = normalizeTIN(tin);
+      if (!isValidTIN(cleanTin, normTinType)) {
+        return res.status(400).json({ success: false, error: `Please enter a valid 9-digit ${normTinType}.` });
+      }
+      if (taxClassification && !ALLOWED_TAX_CLASSIFICATIONS.has(normTaxClass)) {
+        return res.status(400).json({ success: false, error: 'Invalid taxClassification value.' });
+      }
+
+      const tokenHash = crypto.createHash('sha256').update(token.trim()).digest('hex');
+      const { prisma } = await import('./server/prisma.js');
+      const tokenRecord = await prisma.w9InviteToken.findUnique({ where: { tokenHash } });
+
+      if (!tokenRecord) {
+        return res.status(404).json({ success: false, error: 'Invalid or unrecognized invitation token' });
+      }
+      if (tokenRecord.usedAt) {
+        return res.status(410).json({ success: false, error: 'This Form W-9 invitation link has already been used and certified' });
+      }
+
+      const now = new Date();
+      if (tokenRecord.expiresAt.getTime() < now.getTime()) {
+        return res.status(410).json({ success: false, error: 'This Form W-9 invitation link has expired (7-day validity exceeded)' });
+      }
+
+      const claim = await prisma.w9InviteToken.updateMany({
+        where: { tokenHash, usedAt: null, expiresAt: { gt: now } },
+        data: { usedAt: now },
       });
+      if (claim.count !== 1) {
+        return res.status(410).json({ success: false, error: 'This Form W-9 invitation link has already been used or expired' });
+      }
 
-      // Mark token as used
-      tokenRecord.used = true;
-      w9Tokens.set(tokenHash, tokenRecord);
+      try {
+        const w9Record = await certifyFormW9({
+          companyId: tokenRecord.companyId,
+          employeeId: tokenRecord.employeeId,
+          businessName: typeof businessName === 'string' ? businessName.trim().slice(0, 150) : undefined,
+          taxClassification: normTaxClass,
+          tinType: normTinType,
+          tin: cleanTin,
+          address: address.trim().slice(0, 200),
+          city: city.trim().slice(0, 100),
+          state: normState,
+          zipCode: zipCode.trim().slice(0, 15),
+          certifiedSignature: certifiedSignature.trim().slice(0, 150),
+          ipAddress: req.ip,
+        });
 
-      return res.json({ success: true, w9Record });
-    } catch (err: any) {
-      console.error('Error submitting Form W-9:', err);
-      return res.status(500).json({ success: false, error: err.message });
+        // Minimal DTO: never return tinEncrypted or ipAddress to unauthenticated submitter
+        return res.json({
+          success: true,
+          w9Record: {
+            id: w9Record.id,
+            tinType: w9Record.tinType,
+            tinMasked: w9Record.tinMasked,
+            certifiedAt: w9Record.certifiedAt,
+            is1099Eligible: w9Record.is1099Eligible,
+          },
+        });
+      } catch (certErr) {
+        await prisma.w9InviteToken.updateMany({
+          where: { tokenHash, usedAt: now },
+          data: { usedAt: null },
+        }).catch((releaseErr) => {
+          console.error('[server:w9-submit] Failed to release token claim:', releaseErr instanceof Error ? releaseErr.message : 'unknown error');
+        });
+        throw certErr;
+      }
+    } catch (err: unknown) {
+      return sendSafeError(res, 500, 'Unable to submit Form W-9 certification.', err, 'w9-submit');
     }
   });
 
@@ -532,76 +993,53 @@ export function createServerApp(): express.Express {
   // Bank Statement Reconciliation Endpoints (Owner Only)
   // =========================================================================
 
-  // In-memory reconciliation fallback stores
-  const inMemoryBankBatches = new Map<string, any>();
-  const inMemoryBankTransactions = new Map<string, any>();
-
-  // POST /api/reconciliation/import — Ingest & reconcile bank statement CSV
-  app.post('/api/reconciliation/import', requireAuth, requireOwner, async (req: AuthenticatedRequest, res) => {
+  app.post('/api/reconciliation/import', requireAuth, requireOwner, importLimiter, async (req: AuthenticatedRequest, res) => {
     try {
-      const { csvContent, fileName, accountName } = req.body;
-      const companyId = req.membership?.companyId || 'comp_main';
-      const actorId = req.user?.id || req.user?.email || 'owner';
+      const { csvContent, fileName, accountName } = req.body ?? {};
+      const companyId = req.membership?.companyId;
+      if (!companyId) {
+        return res.status(403).json({ success: false, error: 'Missing active company context.' });
+      }
+      const actorId = req.user?.id || 'owner';
 
-      if (!csvContent) {
+      if (typeof csvContent !== 'string' || !csvContent.trim()) {
         return res.status(400).json({ success: false, error: 'Missing CSV content' });
       }
 
+      const { prisma } = await import('./server/prisma.js');
       const { parseBankCsv, reconcileBankBatch } = await import('taxshield-ledger-core');
       const parseResult = parseBankCsv(csvContent, companyId);
       if (!parseResult.success) {
         return res.status(400).json({ success: false, error: parseResult.warnings[0] || 'Failed to parse CSV' });
       }
 
-      const { prisma } = await import('./server/prisma.js');
-      let ledgerData = {
-        generalExpenses: [] as any[],
-        travelExpenses: [] as any[],
-        invoices: [] as any[],
-        payrollRuns: [] as any[],
-        contractorPayments: [] as any[],
-      };
-      const existingFingerprints = new Set<string>();
-
-      if (prisma) {
-        try {
-          const [expenses, trv, invs, runs, cp, existingTxs] = await Promise.all([
-            prisma.generalExpense.findMany({ where: { companyId } }),
-            prisma.travelExpense.findMany({ where: { companyId } }),
-            prisma.invoice.findMany({ where: { companyId } }),
-            prisma.payrollRun.findMany({ where: { companyId } }),
-            prisma.contractorPayment.findMany({ where: { companyId } }),
-            prisma.bankTransaction.findMany({ where: { companyId }, select: { fingerprint: true } }),
-          ]);
-          ledgerData = {
-            generalExpenses: expenses,
-            travelExpenses: trv,
-            invoices: invs,
-            payrollRuns: runs,
-            contractorPayments: cp,
-          };
-          for (const t of existingTxs) {
-            existingFingerprints.add(t.fingerprint);
-          }
-        } catch (dbErr) {
-          console.warn('[Reconciliation] Fallback to in-memory database queries:', dbErr);
-        }
-      }
+      const [expenses, trv, invs, runs, cp, existingTxs] = await Promise.all([
+        prisma.generalExpense.findMany({ where: { companyId } }),
+        prisma.travelExpense.findMany({ where: { companyId } }),
+        prisma.invoice.findMany({ where: { companyId } }),
+        prisma.payrollRun.findMany({ where: { companyId } }),
+        prisma.contractorPayment.findMany({ where: { companyId } }),
+        prisma.bankTransaction.findMany({ where: { companyId }, select: { fingerprint: true } }),
+      ]);
+      // Prisma rows store dates as Date objects and status/category as plain strings.
+      // The reconciler only reads ids, dates, amounts and text, so cast at this boundary.
+      const ledgerData = {
+        generalExpenses: expenses,
+        travelExpenses: trv,
+        invoices: invs,
+        payrollRuns: runs,
+        contractorPayments: cp,
+      } as unknown as LedgerReconciliationData;
+      const existingFingerprints = new Set<string>(existingTxs.map((t) => t.fingerprint));
 
       const batchId = crypto.randomUUID();
-      const reconResult = reconcileBankBatch(
-        parseResult.rows,
-        companyId,
-        batchId,
-        ledgerData,
-        existingFingerprints
-      );
+      const reconResult = reconcileBankBatch(parseResult.rows, companyId, batchId, ledgerData, existingFingerprints);
 
       const batchRecord = {
         id: batchId,
         companyId,
-        fileName: fileName || 'bank_statement.csv',
-        accountName: accountName || 'Operating Account',
+        fileName: typeof fileName === 'string' && fileName.trim() ? path.basename(fileName.trim()).slice(0, 120) : 'bank_statement.csv',
+        accountName: typeof accountName === 'string' && accountName.trim() ? accountName.trim().slice(0, 120) : 'Operating Account',
         accountMask: parseResult.accountMask || null,
         totalRows: reconResult.summary.total,
         matchedCount: reconResult.summary.matched,
@@ -612,52 +1050,41 @@ export function createServerApp(): express.Express {
         importedAt: new Date(),
       };
 
-      if (prisma) {
-        try {
-          await prisma.$transaction(async (tx: any) => {
-            await tx.bankImportBatch.create({ data: batchRecord });
-            for (const r of reconResult.reconciledRows) {
-              await tx.bankTransaction.create({
-                data: {
-                  id: r.transaction.id,
-                  companyId,
-                  batchId,
-                  fingerprint: r.transaction.fingerprint,
-                  postedDate: r.transaction.postedDate,
-                  rawDescription: r.transaction.rawDescription,
-                  cleanPayee: r.transaction.cleanPayee,
-                  amount: r.transaction.amount,
-                  transactionType: r.transaction.transactionType,
-                  reconciliationStatus: r.reconciliationStatus,
-                  matchedEntityType: r.matchedEntityType || null,
-                  matchedEntityId: r.matchedEntityId || null,
-                  confidenceScore: r.confidenceScore || null,
-                  matchNotes: r.matchNotes || null,
-                  reconciledAt: r.transaction.reconciledAt ? new Date(r.transaction.reconciledAt) : null,
-                  reconciledBy: r.transaction.reconciledBy || null,
-                },
-              });
-            }
-            await tx.auditLogEntry.create({
-              data: {
-                companyId,
-                entityType: 'BankImportBatch',
-                entityId: batchId,
-                action: 'IMPORT',
-                actor: actorId,
-                notes: `Imported bank statement "${batchRecord.fileName}" (${reconResult.summary.total} rows, ${reconResult.summary.matched} matched, ${reconResult.summary.needsReview} needs review)`,
-              },
-            });
+      await prisma.$transaction(async (tx: any) => {
+        await tx.bankImportBatch.create({ data: batchRecord });
+        for (const r of reconResult.reconciledRows) {
+          await tx.bankTransaction.create({
+            data: {
+              id: r.transaction.id,
+              companyId,
+              batchId,
+              fingerprint: r.transaction.fingerprint,
+              postedDate: r.transaction.postedDate,
+              rawDescription: r.transaction.rawDescription,
+              cleanPayee: r.transaction.cleanPayee,
+              amount: r.transaction.amount,
+              transactionType: r.transaction.transactionType,
+              reconciliationStatus: r.reconciliationStatus,
+              matchedEntityType: r.matchedEntityType || null,
+              matchedEntityId: r.matchedEntityId || null,
+              confidenceScore: r.confidenceScore || null,
+              matchNotes: r.matchNotes || null,
+              reconciledAt: r.transaction.reconciledAt ? new Date(r.transaction.reconciledAt) : null,
+              reconciledBy: r.transaction.reconciledBy || null,
+            },
           });
-        } catch (dbSaveErr) {
-          console.warn('[Reconciliation] Could not persist batch to PostgreSQL, using memory store:', dbSaveErr);
         }
-      }
-
-      inMemoryBankBatches.set(batchId, batchRecord);
-      for (const r of reconResult.reconciledRows) {
-        inMemoryBankTransactions.set(r.transaction.id, r.transaction);
-      }
+        await tx.auditLogEntry.create({
+          data: {
+            companyId,
+            entityType: 'BankImportBatch',
+            entityId: batchId,
+            action: 'IMPORT',
+            actorId,
+            reason: `Imported bank statement (${reconResult.summary.total} rows, ${reconResult.summary.matched} matched)`,
+          },
+        });
+      });
 
       return res.json({
         success: true,
@@ -665,227 +1092,234 @@ export function createServerApp(): express.Express {
         transactions: reconResult.reconciledRows.map((r) => r.transaction),
         summary: reconResult.summary,
       });
-    } catch (err: any) {
-      console.error('Error importing bank CSV:', err);
-      return res.status(500).json({ success: false, error: err.message });
+    } catch (err: unknown) {
+      return sendSafeError(res, 500, 'Failed to import bank statement CSV.', err, 'recon-import');
     }
   });
 
-  // POST /api/reconciliation/confirm-match — Confirm candidate match
   app.post('/api/reconciliation/confirm-match', requireAuth, requireOwner, async (req: AuthenticatedRequest, res) => {
     try {
-      const { bankTxId, entityType, entityId, notes } = req.body;
-      const companyId = req.membership?.companyId || 'comp_main';
-      const actorId = req.user?.id || req.user?.email || 'owner';
-
+      const { bankTxId, entityType, entityId, notes } = req.body ?? {};
+      const companyId = req.membership?.companyId;
+      if (!companyId) {
+        return res.status(403).json({ success: false, error: 'Missing active company context.' });
+      }
+      if (typeof bankTxId !== 'string' || !bankTxId.trim() || typeof entityId !== 'string' || !entityId.trim()) {
+        return res.status(400).json({ success: false, error: 'bankTxId and entityId are required.' });
+      }
+      if (typeof entityType !== 'string' || !ALLOWED_RECON_ENTITY_TYPES.has(entityType)) {
+        return res.status(400).json({ success: false, error: 'Invalid entityType value.' });
+      }
+      const actorId = req.user?.id || 'owner';
       const { prisma } = await import('./server/prisma.js');
-      if (prisma) {
-        try {
-          await prisma.$transaction(async (tx: any) => {
-            await tx.bankTransaction.update({
-              where: { id: bankTxId },
-              data: {
-                reconciliationStatus: 'MATCHED',
-                matchedEntityType: entityType,
-                matchedEntityId: entityId,
-                matchNotes: notes || 'Confirmed by owner',
-                reconciledAt: new Date(),
-                reconciledBy: actorId,
-              },
-            });
-            await tx.auditLogEntry.create({
-              data: {
-                companyId,
-                entityType: 'BankTransaction',
-                entityId: bankTxId,
-                action: 'RECONCILE_MATCH',
-                actor: actorId,
-                notes: `Reconciled bank transaction ${bankTxId} with ${entityType} ${entityId}`,
-              },
-            });
-          });
-        } catch (dbErr) {
-          console.warn('[Reconciliation] PostgreSQL update failed, updating memory store:', dbErr);
-        }
-      }
 
-      const existing = inMemoryBankTransactions.get(bankTxId);
-      if (existing) {
-        existing.reconciliationStatus = 'MATCHED';
-        existing.matchedEntityType = entityType;
-        existing.matchedEntityId = entityId;
-        existing.matchNotes = notes || 'Confirmed by owner';
-        existing.reconciledAt = new Date().toISOString();
-        existing.reconciledBy = actorId;
-        inMemoryBankTransactions.set(bankTxId, existing);
-      }
+      await prisma.$transaction(async (tx: any) => {
+        const existingTx = await tx.bankTransaction.findFirst({ where: { id: bankTxId, companyId } });
+        if (!existingTx) {
+          throw new Error('NOT_FOUND');
+        }
+        await tx.bankTransaction.update({
+          where: { id: bankTxId },
+          data: {
+            reconciliationStatus: 'MATCHED',
+            matchedEntityType: entityType,
+            matchedEntityId: entityId,
+            matchNotes: typeof notes === 'string' && notes.trim() ? notes.trim().slice(0, 500) : 'Confirmed by owner',
+            reconciledAt: new Date(),
+            reconciledBy: actorId,
+          },
+        });
+        await tx.auditLogEntry.create({
+          data: {
+            companyId,
+            entityType: 'BankTransaction',
+            entityId: bankTxId,
+            action: 'RECONCILE_MATCH',
+            actorId,
+            reason: `Reconciled bank transaction with ${entityType}`,
+          },
+        });
+      });
 
       return res.json({ success: true, bankTxId });
-    } catch (err: any) {
-      console.error('Error confirming match:', err);
-      return res.status(500).json({ success: false, error: err.message });
+    } catch (err: unknown) {
+      if (err instanceof Error && err.message === 'NOT_FOUND') {
+        return res.status(404).json({ success: false, error: 'Bank transaction not found.' });
+      }
+      return sendSafeError(res, 500, 'Unable to confirm reconciliation match.', err, 'recon-confirm');
     }
   });
 
-  // POST /api/reconciliation/convert-expense — Convert unmatched bank transaction into a verified GeneralExpense
   app.post('/api/reconciliation/convert-expense', requireAuth, requireOwner, async (req: AuthenticatedRequest, res) => {
     try {
-      const { bankTxId, expenseData } = req.body;
-      const companyId = req.membership?.companyId || 'comp_main';
-      const actorId = req.user?.id || req.user?.email || 'owner';
-
+      const { bankTxId, expenseData } = req.body ?? {};
+      const companyId = req.membership?.companyId;
+      if (!companyId) {
+        return res.status(403).json({ success: false, error: 'Missing active company context.' });
+      }
+      if (typeof bankTxId !== 'string' || !bankTxId.trim()) {
+        return res.status(400).json({ success: false, error: 'bankTxId is required.' });
+      }
+      const actorId = req.user?.id || 'owner';
       const { prisma } = await import('./server/prisma.js');
       const newExpenseId = crypto.randomUUID();
+      const safeExpense = expenseData && typeof expenseData === 'object' ? expenseData : {};
 
-      if (prisma) {
-        try {
-          await prisma.$transaction(async (tx: any) => {
-            const bankTx = await tx.bankTransaction.findUnique({ where: { id: bankTxId } });
-            if (!bankTx) throw new Error(`Bank transaction not found: ${bankTxId}`);
+      await prisma.$transaction(async (tx: any) => {
+        const bankTx = await tx.bankTransaction.findFirst({ where: { id: bankTxId, companyId } });
+        if (!bankTx) throw new Error('NOT_FOUND');
 
-            await tx.generalExpense.create({
-              data: {
-                id: newExpenseId,
-                companyId,
-                expenseDate: bankTx.postedDate,
-                category: expenseData.category || 'OTHER',
-                payee: bankTx.cleanPayee,
-                description: expenseData.description || bankTx.rawDescription,
-                amount: bankTx.amount,
-                scheduleCLine: expenseData.scheduleCLine || '27a',
-                isTaxDeductible: expenseData.isTaxDeductible !== false,
-                notes: `Reconciled from bank transaction: ${bankTx.rawDescription}`,
-              },
-            });
+        const category = typeof safeExpense.category === 'string' && safeExpense.category.trim() ? safeExpense.category.trim().slice(0, 60) : 'OTHER';
+        const description = typeof safeExpense.description === 'string' && safeExpense.description.trim() ? safeExpense.description.trim().slice(0, 500) : bankTx.rawDescription;
+        const scheduleCLine = typeof safeExpense.scheduleCLine === 'string' && safeExpense.scheduleCLine.trim() ? safeExpense.scheduleCLine.trim().slice(0, 40) : '27a';
 
-            await tx.bankTransaction.update({
-              where: { id: bankTxId },
-              data: {
-                reconciliationStatus: 'MATCHED',
-                matchedEntityType: 'GENERAL_EXPENSE',
-                matchedEntityId: newExpenseId,
-                matchNotes: `Converted to expense on Schedule C Line ${expenseData.scheduleCLine || '27a'}`,
-                reconciledAt: new Date(),
-                reconciledBy: actorId,
-              },
-            });
+        await tx.generalExpense.create({
+          data: {
+            id: newExpenseId,
+            companyId,
+            expenseDate: bankTx.postedDate,
+            category,
+            payee: bankTx.cleanPayee,
+            description,
+            amount: bankTx.amount,
+            scheduleCLine,
+            isTaxDeductible: safeExpense.isTaxDeductible !== false,
+            notes: `Reconciled from bank transaction: ${bankTx.rawDescription}`,
+          },
+        });
 
-            await tx.auditLogEntry.create({
-              data: {
-                companyId,
-                entityType: 'GeneralExpense',
-                entityId: newExpenseId,
-                action: 'CREATE_FROM_BANK_TX',
-                actor: actorId,
-                notes: `Created expense for $${bankTx.amount.toFixed(2)} (${bankTx.cleanPayee}) reconciled from bank statement`,
-              },
-            });
-          });
-        } catch (dbErr) {
-          console.warn('[Reconciliation] PostgreSQL convert failed, falling back:', dbErr);
-        }
-      }
+        await tx.bankTransaction.update({
+          where: { id: bankTxId },
+          data: {
+            reconciliationStatus: 'MATCHED',
+            matchedEntityType: 'GENERAL_EXPENSE',
+            matchedEntityId: newExpenseId,
+            matchNotes: `Converted to expense on Schedule C Line ${scheduleCLine}`,
+            reconciledAt: new Date(),
+            reconciledBy: actorId,
+          },
+        });
+
+        await tx.auditLogEntry.create({
+          data: {
+            companyId,
+            entityType: 'GeneralExpense',
+            entityId: newExpenseId,
+            action: 'CREATE_FROM_BANK_TX',
+            actorId,
+            reason: `Created expense reconciled from bank statement`,
+          },
+        });
+      });
 
       return res.json({ success: true, expenseId: newExpenseId, bankTxId });
-    } catch (err: any) {
-      console.error('Error converting expense:', err);
-      return res.status(500).json({ success: false, error: err.message });
+    } catch (err: unknown) {
+      if (err instanceof Error && err.message === 'NOT_FOUND') {
+        return res.status(404).json({ success: false, error: 'Bank transaction not found.' });
+      }
+      return sendSafeError(res, 500, 'Unable to convert bank transaction to expense.', err, 'recon-convert');
     }
   });
 
-  // Tax Package Distribution Server Sync Routes (Owner Only)
+  // Tax Package Distribution Server Sync Routes (Owner Only, rate-limited)
   app.get('/api/tax-packages/status', requireAuth, requireOwner, async (_req, res) => {
     try {
       const { getDailyPackageSyncStatus } = await import('./server/services/taxPackageClient.js');
       return res.json({ success: true, status: getDailyPackageSyncStatus() });
-    } catch (err: any) {
-      return res.status(500).json({ success: false, error: err.message });
+    } catch (err: unknown) {
+      return sendSafeError(res, 500, 'Unable to retrieve tax package sync status.', err, 'taxpack-status');
     }
   });
 
-  app.get('/api/tax-packages/remote', requireAuth, requireOwner, async (req, res) => {
+  app.get('/api/tax-packages/remote', requireAuth, requireOwner, importLimiter, async (req, res) => {
     try {
-      const serverUrl = (req.query.serverUrl as string) || DEFAULT_TAXPACK_URL;
+      const serverUrl = (typeof req.query.serverUrl === 'string' && req.query.serverUrl) || DEFAULT_TAXPACK_URL;
+      if (!isAllowedTaxPackUrl(serverUrl)) {
+        return res.status(400).json({ success: false, packages: [], error: 'TaxPack server URL is not in the configured allowlist.' });
+      }
       const { fetchRemotePackageCatalog } = await import('./server/services/taxPackageClient.js');
       const result = await fetchRemotePackageCatalog(serverUrl);
       return res.json(result);
-    } catch (err: any) {
-      return res.status(500).json({ success: false, packages: [], error: err.message });
+    } catch (err: unknown) {
+      return sendSafeError(res, 500, 'Unable to fetch remote tax package catalog.', err, 'taxpack-remote');
     }
   });
 
-  app.post('/api/tax-packages/sync-all', requireAuth, requireOwner, async (req: AuthenticatedRequest, res) => {
+  app.post('/api/tax-packages/sync-all', requireAuth, requireOwner, importLimiter, async (req: AuthenticatedRequest, res) => {
     try {
-      const { serverUrl, activateImmediately, confirmWrite } = req.body;
+      const { serverUrl, activateImmediately, confirmWrite } = req.body ?? {};
       if (!confirmWrite) {
         return res.status(400).json({
           success: false,
-          error: 'Explicit user confirmation required (confirmWrite: true) before writing to the database.'
+          error: 'Explicit user confirmation required (confirmWrite: true) before writing to the database.',
         });
       }
 
       const { syncAllAvailablePackages } = await import('./server/services/taxPackageClient.js');
       const actorId = req.user?.id || 'sys_owner';
       const companyId = req.membership?.companyId || undefined;
-      const defaultTaxPackUrl = DEFAULT_TAXPACK_URL;
+      const targetUrl = (typeof serverUrl === 'string' && serverUrl) || DEFAULT_TAXPACK_URL;
+      if (!isAllowedTaxPackUrl(targetUrl)) {
+        return res.status(400).json({ success: false, error: 'TaxPack server URL is not in the configured allowlist.' });
+      }
 
-      const result = await syncAllAvailablePackages(serverUrl || defaultTaxPackUrl, {
+      const result = await syncAllAvailablePackages(targetUrl, {
         companyId,
         actorId,
-        activateImmediately: activateImmediately !== undefined ? Boolean(activateImmediately) : true
+        activateImmediately: activateImmediately !== undefined ? Boolean(activateImmediately) : true,
       });
 
       return res.json(result);
-    } catch (err: any) {
-      return res.status(500).json({ success: false, error: err.message });
+    } catch (err: unknown) {
+      return sendSafeError(res, 500, 'Unable to sync tax packages.', err, 'taxpack-sync-all');
     }
   });
 
-  app.post('/api/tax-packages/ingest', requireAuth, requireOwner, async (req: AuthenticatedRequest, res) => {
+  app.post('/api/tax-packages/ingest', requireAuth, requireOwner, importLimiter, async (req: AuthenticatedRequest, res) => {
     try {
-      const { serverUrl, fileName, activateImmediately, confirmWrite } = req.body;
+      const { serverUrl, fileName, activateImmediately, confirmWrite } = req.body ?? {};
       if (!confirmWrite) {
         return res.status(400).json({
           success: false,
-          error: 'Explicit user confirmation required (confirmWrite: true) before writing to the database.'
+          error: 'Explicit user confirmation required (confirmWrite: true) before writing to the database.',
         });
       }
-      if (!fileName) {
+      if (typeof fileName !== 'string' || !fileName.trim()) {
         return res.status(400).json({ success: false, error: 'Package file name is required.' });
       }
 
-      const defaultTaxPackUrl = DEFAULT_TAXPACK_URL;
+      const targetUrl = (typeof serverUrl === 'string' && serverUrl) || DEFAULT_TAXPACK_URL;
+      if (!isAllowedTaxPackUrl(targetUrl)) {
+        return res.status(400).json({ success: false, error: 'TaxPack server URL is not in the configured allowlist.' });
+      }
       const { fetchAndVerifyPackage, ingestPackageIntoLedger } = await import('./server/services/taxPackageClient.js');
-      const fetchResult = await fetchAndVerifyPackage(serverUrl || defaultTaxPackUrl, fileName);
+      const fetchResult = await fetchAndVerifyPackage(targetUrl, fileName.trim());
       if (!fetchResult.success || !fetchResult.package) {
-        return res.status(400).json({ success: false, error: fetchResult.error });
+        return res.status(400).json({ success: false, error: fetchResult.error || 'Package verification failed.' });
       }
 
       const actorId = req.user?.id || 'sys_owner';
       const companyId = req.membership?.companyId || undefined;
-
       const ingestResult = await ingestPackageIntoLedger(fetchResult.package, {
         companyId,
         actorId,
-        activateImmediately: Boolean(activateImmediately)
+        activateImmediately: Boolean(activateImmediately),
       });
 
       return res.json(ingestResult);
-    } catch (err: any) {
-      return res.status(500).json({ success: false, error: err.message });
+    } catch (err: unknown) {
+      return sendSafeError(res, 500, 'Unable to ingest tax package.', err, 'taxpack-ingest');
     }
   });
 
-  // GET /api/tax-rules — Returns all tax rules ingested from TaxPack server
+  // GET /api/tax-rules — Public read-only catalog of ingested tax rules
   app.get('/api/tax-rules', async (_req, res) => {
     try {
       const { prisma } = await import('./server/prisma.js');
       const rules = await prisma.taxRule.findMany({
         include: {
           jurisdiction: true,
-          versions: {
-            orderBy: { versionNumber: 'desc' },
-          },
+          versions: { orderBy: { versionNumber: 'desc' } },
         },
       });
 
@@ -904,12 +1338,9 @@ export function createServerApp(): express.Express {
         if (ruleDataObj) {
           if (Array.isArray(ruleDataObj.brackets) && ruleDataObj.brackets.length > 0) {
             const rates = ruleDataObj.brackets.map((b: any) => b.marginalRate * 100);
-            const minRate = Math.min(...rates);
-            const maxRate = Math.max(...rates);
-            summaryText = `Graduated Brackets (${ruleDataObj.brackets.length} Tiers: ${minRate.toFixed(2)}% – ${maxRate.toFixed(2)}%)`;
+            summaryText = `Graduated Brackets (${ruleDataObj.brackets.length} Tiers: ${Math.min(...rates).toFixed(2)}% – ${Math.max(...rates).toFixed(2)}%)`;
           } else if (typeof ruleDataObj.rate === 'number') {
-            const pct = (ruleDataObj.rate * 100).toFixed(2);
-            summaryText = `Flat Rate: ${pct}%${ruleDataObj.wageCap ? ` • Wage Cap: $${ruleDataObj.wageCap.toLocaleString()}` : ''}`;
+            summaryText = `Flat Rate: ${(ruleDataObj.rate * 100).toFixed(2)}%${ruleDataObj.wageCap ? ` • Wage Cap: $${ruleDataObj.wageCap.toLocaleString()}` : ''}`;
           }
         }
 
@@ -933,9 +1364,20 @@ export function createServerApp(): express.Express {
       });
 
       return res.json({ success: true, rules: items });
-    } catch (err: any) {
-      return res.status(500).json({ success: false, rules: [], error: err.message });
+    } catch (err: unknown) {
+      return sendSafeError(res, 500, 'Unable to load tax rules.', err, 'tax-rules');
     }
+  });
+
+  // Safe JSON parse / body-too-large error handler
+  app.use((err: any, _req: Request, res: Response, next: NextFunction) => {
+    if (err && (err.type === 'entity.parse.failed' || err instanceof SyntaxError)) {
+      return res.status(400).json({ success: false, error: 'Malformed JSON request body.' });
+    }
+    if (err && err.type === 'entity.too.large') {
+      return res.status(413).json({ success: false, error: 'Request payload exceeds allowed size limit.' });
+    }
+    next(err);
   });
 
   return app;
@@ -945,10 +1387,8 @@ async function startServer() {
   const PORT = Number(process.env.PORT || 3000);
   const app = createServerApp();
 
-  // Mandatory Startup Check & Auto-Sync with TaxPack Distribution Server
   await verifyAndSyncTaxPackServer();
 
-  // Setup Vite or Static File Serving
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({
       server: { middlewareMode: true, host: '0.0.0.0', port: PORT },
@@ -958,7 +1398,7 @@ async function startServer() {
   } else {
     const distPath = path.join(process.cwd(), 'dist');
     app.use(express.static(distPath));
-    app.get('*', (req, res) => {
+    app.get('*', (_req, res) => {
       res.sendFile(path.join(distPath, 'index.html'));
     });
   }
@@ -969,7 +1409,7 @@ async function startServer() {
       const { startDailyPackageSyncScheduler } = await import('./server/services/taxPackageClient.js');
       startDailyPackageSyncScheduler({ serverUrl: DEFAULT_TAXPACK_URL });
     } catch (schedErr) {
-      console.warn('Could not start daily package sync scheduler:', schedErr);
+      console.warn('Could not start daily package sync scheduler:', schedErr instanceof Error ? schedErr.message : 'unknown error');
     }
   });
 }
@@ -985,28 +1425,20 @@ async function verifyAndSyncTaxPackServer() {
     const { fetchRemotePackageCatalog, syncAllAvailablePackages } = await import('./server/services/taxPackageClient.js');
     const catalogResult = await fetchRemotePackageCatalog(serverUrl);
     if (!catalogResult || !catalogResult.success) {
-      console.error('\n' + '='.repeat(80));
       console.error(`❌ [FATAL ERROR] Mandatory TaxPack distribution server unreachable at ${serverUrl}`);
-      console.error('   All tax rules in TaxShield Ledger must flow strictly from the TaxPack server.');
-      console.error('   Built-in hardcoded rules have been removed. System startup aborted.');
-      console.error('   Error details:', catalogResult?.error || 'Connection refused / server offline');
-      console.error('=' .repeat(80) + '\n');
       if (process.env.NODE_ENV !== 'test') {
         process.exit(1);
       }
       return;
     }
 
-    console.log(`✓ [TAXPACK] Connected to TaxPack server! Found ${catalogResult.packages.length} tax package(s). Ingesting...`);
     const syncResult = await syncAllAvailablePackages(serverUrl, {
       actorId: 'system_startup',
       activateImmediately: true,
     });
     console.log(`✓ [TAXPACK] Mandatory startup sync complete! Ingested ${syncResult.ingestedPackages} package(s), ${syncResult.totalRules} active rules.`);
-  } catch (err: any) {
-    console.error('\n' + '='.repeat(80));
-    console.error(`❌ [FATAL ERROR] Mandatory TaxPack server initialization failed: ${err.message}`);
-    console.error('=' .repeat(80) + '\n');
+  } catch (err: unknown) {
+    console.error('❌ [FATAL ERROR] Mandatory TaxPack server initialization failed:', err instanceof Error ? err.message : 'unknown error');
     if (process.env.NODE_ENV !== 'test') {
       process.exit(1);
     }
@@ -1016,10 +1448,9 @@ async function verifyAndSyncTaxPackServer() {
 const isServerlessRuntime = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.SERVERLESS);
 
 if (!isServerlessRuntime && process.env.NODE_ENV !== 'test') {
-  startServer().catch(err => {
-    console.error('Fatal server startup error:', err);
+  startServer().catch((err) => {
+    console.error('Fatal server startup error:', err instanceof Error ? err.message : 'unknown error');
   });
 }
 
 export default createServerApp;
-

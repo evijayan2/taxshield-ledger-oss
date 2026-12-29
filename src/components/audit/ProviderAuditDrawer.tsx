@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { useDialogA11y } from '../SlideOverDrawer';
 import { Sparkles, X, UploadCloud, CheckCircle2, AlertCircle, FileCheck2, ArrowRight, Download } from 'lucide-react';
 import type { Organization, ProviderAuditReport } from '../../types';
 import { ProviderVarianceTable } from './ProviderVarianceTable';
@@ -23,6 +24,7 @@ export function ProviderAuditDrawer({ isOpen, onClose, company, onRunCreated }: 
   const [report, setReport] = useState<ProviderAuditReport | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
+  const dialogPanelRef = useDialogA11y({ isOpen: isOpen, onClose });
   if (!isOpen) return null;
 
   const handleAnalyze = async (rawCsv: string) => {
@@ -77,8 +79,8 @@ export function ProviderAuditDrawer({ isOpen, onClose, company, onRunCreated }: 
   };
 
   return (
-    <div className="fixed inset-0 z-50 overflow-hidden" role="dialog" aria-modal="true">
-      <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm transition-opacity" onClick={onClose} />
+    <div ref={dialogPanelRef} tabIndex={-1} className="fixed inset-0 z-50 overflow-hidden" role="dialog" aria-modal="true" aria-label="Provider Payroll Audit">
+      <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm transition-opacity" onClick={onClose} aria-hidden="true" />
       <div className="fixed inset-y-0 right-0 max-w-3xl w-full flex">
         <div className="glass-panel w-full border-l border-slate-200 dark:border-slate-800 shadow-2xl overflow-y-auto flex flex-col h-full animate-in slide-in-from-right duration-300 p-6 space-y-6 text-xs text-slate-900 dark:text-slate-100">
           <div className="flex items-start justify-between border-b border-slate-200 dark:border-slate-800 pb-4">
@@ -93,7 +95,7 @@ export function ProviderAuditDrawer({ isOpen, onClose, company, onRunCreated }: 
                 Audit past Gusto or QuickBooks payroll registers against TaxShield's sealed rules engine.
               </p>
             </div>
-            <button onClick={onClose} className="p-1 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer" aria-label="Close">
+            <button type="button" onClick={onClose} className="p-1 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer" aria-label="Close">
               <X className="w-5 h-5" />
             </button>
           </div>

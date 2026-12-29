@@ -8,7 +8,7 @@ describe('Reset Ledger Workflow Unit Tests', () => {
     const mockState: Partial<AllAppData> = {
       company: {
         id: 'comp_123',
-        name: 'ImpactFlow Labs LLC',
+        name: 'Acme Labs LLC',
         ein: '12-3456789',
         stateTaxId: 'PA-12345678',
         address: '100 Main St',
@@ -16,7 +16,7 @@ describe('Reset Ledger Workflow Unit Tests', () => {
         state: 'PA',
         zip: '19102',
         ownerName: 'Managing Member',
-        ownerEmail: 'owner@impactflow.test',
+        ownerEmail: 'owner@acme.example',
         stateFilingFrequency: 'MONTHLY',
         payFrequency: 'BI_WEEKLY',
       },
@@ -125,7 +125,7 @@ describe('Reset Ledger Workflow Unit Tests', () => {
     };
 
     // Assertions
-    expect(resetState.company?.name).toBe('ImpactFlow Labs LLC');
+    expect(resetState.company?.name).toBe('Acme Labs LLC');
     expect(resetState.company?.ein).toBe('12-3456789');
     expect(resetState.generalExpenses).toHaveLength(0);
     expect(resetState.mileageLogs).toHaveLength(0);

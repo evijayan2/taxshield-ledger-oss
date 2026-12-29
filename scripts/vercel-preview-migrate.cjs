@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-const { execSync } = require('child_process');
+const { execFileSync } = require('child_process');
 
 /**
  * Resolves the direct (non-pooling preferred) database URL for Vercel preview migrations.
@@ -21,20 +21,28 @@ function resolvePreviewMigrationUrl(env = process.env) {
   );
 }
 
+function isValidHttpUrl(rawUrl) {
+  if (typeof rawUrl !== 'string' || !rawUrl.trim()) return false;
+  try {
+    const parsed = new URL(rawUrl.trim());
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Runs `prisma migrate deploy` against the preview database when building in Vercel Preview.
  * @param {object} [options]
  * @param {Record<string, string | undefined>} [options.env]
- * @param {(cmd: string, execOpts: object) => void} [options.runCommand]
+ * @param {(cmd: string, argsOrOpts?: string[] | object, execOpts?: object) => void} [options.runCommand]
  * @returns {{ executed: boolean; reason?: string }}
  */
 function runPreviewMigrations(options = {}) {
   const env = options.env || process.env;
-  const runCommand =
-    options.runCommand ||
-    ((cmd, execOpts) => {
-      execSync(cmd, execOpts);
-    });
+  const runFile = options.runCommand
+    ? (bin, args, execOpts) => options.runCommand(`${bin} ${args.join(' ')}`, execOpts)
+    : (bin, args, execOpts) => execFileSync(bin, args, execOpts);
 
   if (env.VERCEL_ENV !== 'preview') {
     return { executed: false, reason: 'not-preview' };
@@ -50,20 +58,23 @@ function runPreviewMigrations(options = {}) {
   const migrateEnv = { ...env, DATABASE_URL: migrationUrl };
 
   try {
-    runCommand('pnpm exec prisma migrate deploy', { stdio: 'inherit', env: migrateEnv });
+    runFile('pnpm', ['exec', 'prisma', 'migrate', 'deploy'], { stdio: 'inherit', env: migrateEnv });
   } catch (err) {
     // Fallback to npx if pnpm is unavailable in the build container
     if (err && typeof err.message === 'string' && err.message.includes('pnpm')) {
-      runCommand('npx prisma migrate deploy', { stdio: 'inherit', env: migrateEnv });
+      runFile('npx', ['prisma', 'migrate', 'deploy'], { stdio: 'inherit', env: migrateEnv });
     } else {
       throw err;
     }
   }
 
-  const taxPackUrl = env.TAXPACK_SERVER_URL || env.TAX_PACKAGE_SERVER_URL;
+  const taxPackUrl = (env.TAXPACK_SERVER_URL || env.TAX_PACKAGE_SERVER_URL || '').trim();
   if (taxPackUrl) {
+    if (!isValidHttpUrl(taxPackUrl)) {
+      throw new Error('[vercel-preview-migrate] TAXPACK_SERVER_URL must be a valid http(s) URL.');
+    }
     console.log(`[vercel-preview-migrate] Syncing TaxPack rules from ${taxPackUrl}...`);
-    runCommand(`pnpm exec tsx scripts/sync-tax-packages.ts --server "${taxPackUrl}" --confirm`, {
+    runFile('pnpm', ['exec', 'tsx', 'scripts/sync-tax-packages.ts', '--server', taxPackUrl, '--confirm'], {
       stdio: 'inherit',
       env: migrateEnv,
     });

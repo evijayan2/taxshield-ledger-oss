@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { PayStub, Employee, Organization } from '../types';
 import { printPayStubPdf, savePayStubPdf } from '../utils/payStubPdfBuilder';
+import { SlideOverDrawer } from './SlideOverDrawer';
 
 interface PayStubModalProps {
   stub: PayStub;
@@ -22,24 +23,21 @@ export function PayStubModal({ stub, employee, org, onClose }: PayStubModalProps
   const isSalaried = employee.employmentType === 'W2_SALARY';
 
   return (
-    <div className="fixed inset-0 z-50 overflow-hidden">
-      {/* Dark backdrop blur */}
-      <div
-        className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm transition-opacity animate-in fade-in duration-300 print:hidden"
-        onClick={onClose}
-      />
-
-      {/* Slide-over Drawer Panel */}
-      <div className="fixed inset-y-0 right-0 max-w-3xl w-full flex">
-        <div className="w-full bg-white dark:bg-slate-900 border-l border-slate-200 dark:border-slate-800 shadow-2xl overflow-y-auto flex flex-col h-full animate-in slide-in-from-right duration-300 p-6 space-y-6 text-slate-800 dark:text-slate-200">
-        
+    <SlideOverDrawer
+      isOpen={true}
+      onClose={onClose}
+      titleId="pay-stub-drawer-title"
+      widthClass="max-w-3xl"
+      backdropClassName="bg-slate-900/60 backdrop-blur-sm print:hidden"
+      panelClassName="overflow-y-auto p-6 space-y-6 text-slate-800 dark:text-slate-200"
+    >
         {/* Modal Top Actions */}
-        <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-4 print:hidden">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-4 print:hidden">
           <div className="flex items-center gap-2">
             <FileText className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
-            <h3 className="text-base font-bold text-slate-900 dark:text-white">Official Itemized Pay Stub</h3>
+            <h3 id="pay-stub-drawer-title" className="text-base font-bold text-slate-900 dark:text-white">Itemized Pay Stub</h3>
             <span className="text-xs px-2.5 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-500/30">
-              PA & IRS Compliant
+              PA & IRS Guidelines
             </span>
           </div>
 
@@ -133,8 +131,8 @@ export function PayStubModal({ stub, employee, org, onClose }: PayStubModalProps
             <h4 className="text-xs font-bold text-slate-800 dark:text-slate-200 uppercase tracking-wider">
               {isSalaried ? 'Earnings & Compensation' : 'Earnings & Hours'}
             </h4>
-            <div className="border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden bg-white dark:bg-slate-900">
-              <table className="w-full text-left text-xs">
+            <div className="border border-slate-200 dark:border-slate-800 rounded-lg overflow-x-auto bg-white dark:bg-slate-900">
+              <table className="w-full min-w-[460px] text-left text-xs">
                 <thead className="bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-400 uppercase text-[10px]">
                   <tr>
                     <th className="p-2.5">Earnings Type</th>
@@ -264,14 +262,13 @@ export function PayStubModal({ stub, employee, org, onClose }: PayStubModalProps
         {/* Footer info */}
         <div className="flex justify-end gap-3 print:hidden">
           <button
+            type="button"
             onClick={onClose}
             className="px-5 py-2 text-xs font-semibold rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-white transition cursor-pointer"
           >
             Close Stub
           </button>
         </div>
-      </div>
-    </div>
-  </div>
+    </SlideOverDrawer>
   );
 }

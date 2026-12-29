@@ -13,6 +13,7 @@ import {
   Upload
 } from 'lucide-react';
 import { User, Employee, GeneralExpense, MileageLog } from '../types';
+import { resolveActiveRuleSync } from '../server/rules-engine/taxRulesEngine';
 
 interface EmployeeReimbursementsViewProps {
   user: User | null;
@@ -59,6 +60,12 @@ export function EmployeeReimbursementsView({
   const [purpose, setPurpose] = useState('');
   const [receiptName, setReceiptName] = useState<string | null>(null);
 
+  const activeMileageRule = resolveActiveRuleSync('US-FED', 'IRS_MILEAGE');
+  const activeMileageRate = activeMileageRule.payload.ratePerMile ?? activeMileageRule.payload.rate;
+  if (typeof activeMileageRate !== 'number') {
+    throw new Error('The active IRS mileage TaxRuleVersion does not contain a per-mile rate.');
+  }
+
   // Start fresh with 0 initial reimbursement claims (populated strictly via user/employee input)
   const [claims, setClaims] = useState<ReimbursementClaim[]>([]);
 
@@ -74,7 +81,7 @@ export function EmployeeReimbursementsView({
     e.preventDefault();
     if (!title || (!amount && !miles) || !purpose) return;
 
-    const calcAmount = claimType === 'EXPENSE' ? parseFloat(amount) || 0 : (parseFloat(miles) || 0) * 0.67;
+    const calcAmount = claimType === 'EXPENSE' ? parseFloat(amount) || 0 : (parseFloat(miles) || 0) * activeMileageRate;
 
     const newClaim: ReimbursementClaim = {
       id: `clm_${Date.now()}`,
@@ -127,7 +134,7 @@ export function EmployeeReimbursementsView({
         {!isReadOnly && (
           <button
             onClick={() => setShowDrawer(true)}
-            className="flex items-center justify-center gap-2 px-4 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-slate-900 dark:text-white font-semibold text-xs rounded-xl shadow-xs transition-all w-full sm:w-auto cursor-pointer"
+            className="flex items-center justify-center gap-2 px-4 py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white font-semibold text-xs rounded-xl shadow-xs transition-all w-full sm:w-auto cursor-pointer"
           >
             <Plus className="w-4 h-4" />
             <span>New Reimbursement Claim</span>
@@ -251,7 +258,7 @@ export function EmployeeReimbursementsView({
                   onClick={() => setClaimType('EXPENSE')}
                   className={`py-2 text-xs font-bold rounded-lg transition-all flex items-center justify-center gap-2 ${
                     claimType === 'EXPENSE'
-                      ? 'bg-emerald-600 text-slate-900 dark:text-white shadow-xs'
+                      ? 'bg-emerald-700 text-white shadow-xs'
                       : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                   }`}
                 >
@@ -262,7 +269,7 @@ export function EmployeeReimbursementsView({
                   onClick={() => setClaimType('MILEAGE')}
                   className={`py-2 text-xs font-bold rounded-lg transition-all flex items-center justify-center gap-2 ${
                     claimType === 'MILEAGE'
-                      ? 'bg-emerald-600 text-slate-900 dark:text-white shadow-xs'
+                      ? 'bg-emerald-700 text-white shadow-xs'
                       : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                   }`}
                 >
@@ -338,7 +345,7 @@ export function EmployeeReimbursementsView({
                   />
                   {miles && (
                     <p className="text-[10px] font-mono text-emerald-600 dark:text-emerald-400 mt-1">
-                      Calculated IRS Mileage Claim: ${(parseFloat(miles) * 0.67).toFixed(2)} (at $0.67/mi standard rate)
+                      Calculated IRS Mileage Claim: ${(parseFloat(miles) * activeMileageRate).toFixed(2)} (at $${activeMileageRate}/mi standard rate)
                     </p>
                   )}
                 </div>

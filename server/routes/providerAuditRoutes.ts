@@ -14,32 +14,148 @@ import {
   type AuditComparisonResult,
   type Employee,
 } from 'taxshield-ledger-core';
+import {
+  ClientError,
+  fromCents,
+  parseStrictDateOnly,
+  sendSafeError,
+  setNoStoreHeaders,
+  toCents,
+  validateCompanyAccess,
+} from './routeUtils.js';
 
 export const providerAuditRouter = Router();
 
-function validateCompanyAccess(req: AuthenticatedRequest, res: Response, targetCompanyId: string): boolean {
-  if (!req.membership || req.membership.companyId !== targetCompanyId) {
-    res.status(403).json({ success: false, error: 'Forbidden. Cross-company access is strictly prohibited.' });
-    return false;
+const MAX_CSV_BYTES = 5 * 1024 * 1024;
+const MAX_AUDIT_ROWS = 5000;
+
+interface ValidatedStubAmounts {
+  employeeId: string;
+  periodStart: string;
+  periodEnd: string;
+  payDate: string;
+  grossCents: number;
+  fitCents: number;
+  ssCents: number;
+  medCents: number;
+  sitCents: number;
+  localCents: number;
+  totalEmployeeTaxesCents: number;
+  netPayCents: number;
+  employerSsCents: number;
+  employerMedCents: number;
+  employerSutaCents: number;
+  totalEmployerTaxesCents: number;
+  totalCompanyCostCents: number;
+}
+
+function requireCents(value: unknown, field: string, index: number): number {
+  const cents = toCents(value);
+  if (cents === null) {
+    throw new ClientError(400, `Row ${index + 1} has invalid or out-of-range amount for ${field}.`);
   }
-  return true;
+  return cents;
+}
+
+function validateAndComputeStub(comp: AuditComparisonResult, index: number): ValidatedStubAmounts {
+  if (!comp || typeof comp !== 'object' || !comp.providerRow) {
+    throw new ClientError(400, `Row ${index + 1} is missing provider row data.`);
+  }
+  if (typeof comp.employeeId !== 'string' || !comp.employeeId.trim()) {
+    throw new ClientError(400, `Row ${index + 1} is missing a valid employeeId.`);
+  }
+
+  const pStart = parseStrictDateOnly(comp.periodStart);
+  const pEnd = parseStrictDateOnly(comp.periodEnd);
+  const pDate = parseStrictDateOnly(comp.checkDate);
+  if (!pStart || !pEnd || !pDate) {
+    throw new ClientError(400, `Row ${index + 1} contains invalid dates. Expected YYYY-MM-DD.`);
+  }
+  if (pStart.iso > pEnd.iso) {
+    throw new ClientError(400, `Row ${index + 1} has periodStart after periodEnd.`);
+  }
+
+  const calc = comp.taxShieldCalculated;
+  const row = comp.providerRow;
+  const grossCents = requireCents(calc?.grossEarnings ?? row.grossWages, 'grossEarnings', index);
+  const fitCents = requireCents(calc?.fit ?? row.fitWithheld, 'federalIncomeTax', index);
+  const ssCents = requireCents(calc?.ss ?? row.ficaSsWithheld, 'socialSecurityTax', index);
+  const medCents = requireCents(calc?.med ?? row.ficaMedWithheld, 'medicareTax', index);
+  const sitCents = requireCents(calc?.sit ?? row.stateWithheld, 'stateIncomeTax', index);
+  const localCents = requireCents(calc?.eit ?? row.localWithheld ?? 0, 'localIncomeTax', index);
+  const netPayCents = requireCents(calc?.netPay ?? row.netPay, 'netPay', index);
+  const employerSutaCents = requireCents(calc?.suta ?? row.employerSuta ?? 0, 'employerStateUnemployment', index);
+
+  const totalEmployeeTaxesCents = fitCents + ssCents + medCents + sitCents + localCents;
+  if (totalEmployeeTaxesCents > grossCents) {
+    throw new ClientError(400, `Row ${index + 1} total employee taxes exceed gross wages.`);
+  }
+  if (netPayCents > grossCents) {
+    throw new ClientError(400, `Row ${index + 1} net pay exceeds gross wages.`);
+  }
+
+  const employerSsCents = ssCents;
+  const employerMedCents = medCents;
+  const totalEmployerTaxesCents = employerSsCents + employerMedCents + employerSutaCents;
+  const totalCompanyCostCents = grossCents + totalEmployerTaxesCents;
+
+  return {
+    employeeId: comp.employeeId.trim(),
+    periodStart: pStart.iso,
+    periodEnd: pEnd.iso,
+    payDate: pDate.iso,
+    grossCents,
+    fitCents,
+    ssCents,
+    medCents,
+    sitCents,
+    localCents,
+    totalEmployeeTaxesCents,
+    netPayCents,
+    employerSsCents,
+    employerMedCents,
+    employerSutaCents,
+    totalEmployerTaxesCents,
+    totalCompanyCostCents,
+  };
+}
+
+function validateProviderRow(row: ProviderPayrollRow, index: number): void {
+  if (!row || typeof row !== 'object') {
+    throw new ClientError(400, `Row ${index + 1} is invalid.`);
+  }
+  requireCents(row.grossWages, 'grossWages', index);
+  requireCents(row.fitWithheld, 'fitWithheld', index);
+  requireCents(row.ficaSsWithheld, 'ficaSsWithheld', index);
+  requireCents(row.ficaMedWithheld, 'ficaMedWithheld', index);
+  requireCents(row.stateWithheld, 'stateWithheld', index);
+  requireCents(row.localWithheld ?? 0, 'localWithheld', index);
+  requireCents(row.netPay, 'netPay', index);
+  if (row.employerSuta !== undefined) {
+    requireCents(row.employerSuta, 'employerSuta', index);
+  }
+  if (!parseStrictDateOnly(row.periodStart) || !parseStrictDateOnly(row.periodEnd) || !parseStrictDateOnly(row.checkDate)) {
+    throw new ClientError(400, `Row ${index + 1} contains invalid dates. Expected YYYY-MM-DD.`);
+  }
 }
 
 providerAuditRouter.post(
   '/companies/:id/provider-audit/parse',
   requireAuth,
+  requireOwner,
   async (req: AuthenticatedRequest, res: Response) => {
+    setNoStoreHeaders(res);
     const companyId = req.params.id;
     if (!validateCompanyAccess(req, res, companyId)) return;
     try {
-      const { csvContent } = req.body;
-      if (!csvContent || typeof csvContent !== 'string') {
-        return res.status(400).json({ success: false, error: 'Missing or invalid csvContent parameter.' });
+      const { csvContent } = req.body ?? {};
+      if (!csvContent || typeof csvContent !== 'string' || Buffer.byteLength(csvContent, 'utf8') > MAX_CSV_BYTES) {
+        return res.status(400).json({ success: false, error: 'Missing, invalid, or oversized csvContent parameter.' });
       }
       const parsed = parseProviderPayrollCsv(csvContent);
       return res.json({ success: true, ...parsed, rowCount: parsed.rows.length });
-    } catch (err: any) {
-      return res.status(500).json({ success: false, error: err.message || 'CSV parse error.' });
+    } catch (err: unknown) {
+      return sendSafeError(res, err, 500, 'Failed to parse provider payroll CSV.', 'providerAudit.parse');
     }
   }
 );
@@ -49,65 +165,65 @@ providerAuditRouter.post(
   requireAuth,
   requireOwner,
   async (req: AuthenticatedRequest, res: Response) => {
+    setNoStoreHeaders(res);
     const companyId = req.params.id;
     if (!validateCompanyAccess(req, res, companyId)) return;
     try {
-      let rows: ProviderPayrollRow[] = req.body.rows;
-      let provider = req.body.provider || 'GENERIC';
-      if (!rows && req.body.csvContent) {
+      let rows: ProviderPayrollRow[] = req.body?.rows;
+      let provider = typeof req.body?.provider === 'string' ? req.body.provider.slice(0, 64) : 'GENERIC';
+      if (!rows && req.body?.csvContent) {
+        if (typeof req.body.csvContent !== 'string' || Buffer.byteLength(req.body.csvContent, 'utf8') > MAX_CSV_BYTES) {
+          return res.status(400).json({ success: false, error: 'Invalid or oversized csvContent parameter.' });
+        }
         const parsed = parseProviderPayrollCsv(req.body.csvContent);
         rows = parsed.rows;
         provider = parsed.provider;
       }
-      if (!rows || !Array.isArray(rows) || rows.length === 0) {
-        return res.status(400).json({ success: false, error: 'No payroll rows provided to analyze.' });
+      if (!rows || !Array.isArray(rows) || rows.length === 0 || rows.length > MAX_AUDIT_ROWS) {
+        return res.status(400).json({ success: false, error: `Provide between 1 and ${MAX_AUDIT_ROWS} payroll rows to analyze.` });
       }
+      rows.forEach((row, idx) => validateProviderRow(row, idx));
+
       const employees = (await prisma.employee.findMany({ where: { companyId } })) as unknown as Employee[];
       const settings = (await prisma.companyTaxSetting.findMany({
         where: { companyId },
         include: { rateHistories: true },
       })) as any[];
-      const report = generateProviderAuditReport(companyId, rows, employees, settings, provider);
+      const report = generateProviderAuditReport(companyId, rows, employees, settings, provider as any);
       return res.json({ success: true, report });
-    } catch (err: any) {
-      return res.status(500).json({ success: false, error: err.message || 'Audit analysis error.' });
+    } catch (err: unknown) {
+      return sendSafeError(res, err, 500, 'Failed to analyze provider payroll report.', 'providerAudit.analyze');
     }
   }
 );
 
-async function createHistoricalPayStub(tx: any, runId: string, comp: AuditComparisonResult) {
-  const calc = comp.taxShieldCalculated;
-  const gross = calc?.grossEarnings || comp.providerRow.grossWages;
-  const fit = calc?.fit ?? comp.providerRow.fitWithheld;
-  const ss = calc?.ss ?? comp.providerRow.ficaSsWithheld;
-  const med = calc?.med ?? comp.providerRow.ficaMedWithheld;
-  const sit = calc?.sit ?? comp.providerRow.stateWithheld;
+async function createHistoricalPayStub(tx: any, runId: string, stub: ValidatedStubAmounts) {
   return tx.payStub.create({
     data: {
       payrollRunId: runId,
-      employeeId: comp.employeeId || 'unknown_emp',
-      periodStart: comp.periodStart,
-      periodEnd: comp.periodEnd,
-      payDate: comp.checkDate,
-      hoursWorked: 40,
+      employeeId: stub.employeeId,
+      periodStart: stub.periodStart,
+      periodEnd: stub.periodEnd,
+      payDate: stub.payDate,
+      hoursWorked: 0,
       overtimeHours: 0,
-      hourlyRate: gross / 40,
-      grossEarnings: gross,
-      federalIncomeTax: fit,
-      socialSecurityTax: ss,
-      medicareTax: med,
-      stateIncomeTax: sit,
-      localIncomeTax: calc?.eit ?? comp.providerRow.localWithheld,
-      totalEmployeeTaxes: fit + ss + med + sit,
+      hourlyRate: 0,
+      grossEarnings: fromCents(stub.grossCents),
+      federalIncomeTax: fromCents(stub.fitCents),
+      socialSecurityTax: fromCents(stub.ssCents),
+      medicareTax: fromCents(stub.medCents),
+      stateIncomeTax: fromCents(stub.sitCents),
+      localIncomeTax: fromCents(stub.localCents),
+      totalEmployeeTaxes: fromCents(stub.totalEmployeeTaxesCents),
       mileageReimbursement: 0,
       travelExpensesReimbursement: 0,
       totalReimbursements: 0,
-      netPay: calc?.netPay ?? comp.providerRow.netPay,
-      employerSocialSecurity: ss,
-      employerMedicare: med,
-      employerStateUnemployment: calc?.suta ?? comp.providerRow.employerSuta ?? 0,
-      totalEmployerTaxes: ss + med + (calc?.suta ?? 0),
-      totalCompanyCost: comp.providerRow.grossWages,
+      netPay: fromCents(stub.netPayCents),
+      employerSocialSecurity: fromCents(stub.employerSsCents),
+      employerMedicare: fromCents(stub.employerMedCents),
+      employerStateUnemployment: fromCents(stub.employerSutaCents),
+      totalEmployerTaxes: fromCents(stub.totalEmployerTaxesCents),
+      totalCompanyCost: fromCents(stub.totalCompanyCostCents),
     },
   });
 }
@@ -117,37 +233,71 @@ providerAuditRouter.post(
   requireAuth,
   requireOwner,
   async (req: AuthenticatedRequest, res: Response) => {
+    setNoStoreHeaders(res);
     const companyId = req.params.id;
     if (!validateCompanyAccess(req, res, companyId)) return;
     const actorId = req.user?.id || 'unknown_owner';
     try {
-      const report: ProviderAuditReport = req.body.report;
-      if (!report || !report.comparisons || report.comparisons.length === 0) {
+      const report: ProviderAuditReport = req.body?.report;
+      if (
+        !report ||
+        !Array.isArray(report.comparisons) ||
+        report.comparisons.length === 0 ||
+        report.comparisons.length > MAX_AUDIT_ROWS
+      ) {
         return res.status(400).json({ success: false, error: 'Valid ProviderAuditReport required.' });
       }
-      const periodStart = req.body.periodStart || report.comparisons[0].periodStart;
-      const periodEnd = req.body.periodEnd || report.comparisons[0].periodEnd;
-      const payDate = req.body.payDate || report.comparisons[0].checkDate;
+
+      const stubs = report.comparisons.map((comp, idx) => validateAndComputeStub(comp, idx));
+      const periodStartParsed = parseStrictDateOnly(req.body?.periodStart ?? stubs[0].periodStart);
+      const periodEndParsed = parseStrictDateOnly(req.body?.periodEnd ?? stubs[0].periodEnd);
+      const payDateParsed = parseStrictDateOnly(req.body?.payDate ?? stubs[0].payDate);
+
+      if (!periodStartParsed || !periodEndParsed || !payDateParsed) {
+        return res.status(400).json({ success: false, error: 'Invalid run dates. Expected YYYY-MM-DD.' });
+      }
+      if (periodStartParsed.iso > periodEndParsed.iso) {
+        return res.status(400).json({ success: false, error: 'periodStart cannot be after periodEnd.' });
+      }
+
+      // Recompute all run-level totals server-side in integer cents; never trust client summary totals.
+      const totalGrossCents = stubs.reduce((s, st) => s + st.grossCents, 0);
+      const totalEmployeeTaxesCents = stubs.reduce((s, st) => s + st.totalEmployeeTaxesCents, 0);
+      const totalNetPayCents = stubs.reduce((s, st) => s + st.netPayCents, 0);
+      const totalEmployerTaxesCents = stubs.reduce((s, st) => s + st.totalEmployerTaxesCents, 0);
+      const totalCompanyCostCents = stubs.reduce((s, st) => s + st.totalCompanyCostCents, 0);
+
+      const requestedEmployeeIds = Array.from(new Set(stubs.map((st) => st.employeeId)));
+      const providerName = typeof report.provider === 'string' ? report.provider.slice(0, 64) : 'GENERIC';
 
       const run = await prisma.$transaction(async (tx) => {
+        const ownedEmployees = await tx.employee.findMany({
+          where: { companyId, id: { in: requestedEmployeeIds } },
+          select: { id: true },
+        });
+        if (ownedEmployees.length !== requestedEmployeeIds.length) {
+          throw new ClientError(403, 'One or more employees do not belong to this company.');
+        }
+
+        // Imported audit runs start in DRAFT until verified and locked by owner action.
         const createdRun = await tx.payrollRun.create({
           data: {
             companyId,
-            periodStart,
-            periodEnd,
-            payDate,
-            status: 'LOCKED',
-            totalGross: report.totalGross,
-            totalEmployeeTaxes: report.totalTaxShieldTaxes,
+            periodStart: periodStartParsed.iso,
+            periodEnd: periodEndParsed.iso,
+            payDate: payDateParsed.iso,
+            status: 'DRAFT',
+            totalGross: fromCents(totalGrossCents),
+            totalEmployeeTaxes: fromCents(totalEmployeeTaxesCents),
             totalReimbursements: 0,
-            totalNetPay: report.totalNet,
-            totalEmployerTaxes: 0,
-            totalCompanyCost: report.totalGross,
-            stubsCount: report.comparisons.length,
+            totalNetPay: fromCents(totalNetPayCents),
+            totalEmployerTaxes: fromCents(totalEmployerTaxesCents),
+            totalCompanyCost: fromCents(totalCompanyCostCents),
+            stubsCount: stubs.length,
           },
         });
-        for (const comp of report.comparisons) {
-          await createHistoricalPayStub(tx, createdRun.id, comp);
+        for (const stub of stubs) {
+          await createHistoricalPayStub(tx, createdRun.id, stub);
         }
         await tx.auditLogEntry.create({
           data: {
@@ -157,19 +307,35 @@ providerAuditRouter.post(
             action: 'PROVIDER_AUDIT_IMPORT',
             actorId,
             newState: {
-              provider: report.provider,
-              stubsCount: report.comparisons.length,
-              totalGross: report.totalGross,
+              provider: providerName,
+              status: 'DRAFT',
+              stubsCount: stubs.length,
+              totalGross: fromCents(totalGrossCents),
+              totalEmployeeTaxes: fromCents(totalEmployeeTaxesCents),
+              totalEmployerTaxes: fromCents(totalEmployerTaxesCents),
+              totalNetPay: fromCents(totalNetPayCents),
             },
-            reason: `Imported historical payroll run from ${report.provider} register after variance verification.`,
+            reason: `Imported historical payroll run (DRAFT) from ${providerName} register pending verification.`,
           },
         });
         return createdRun;
       });
 
-      return res.json({ success: true, payrollRunId: run.id, stubsCreated: report.comparisons.length });
-    } catch (err: any) {
-      return res.status(500).json({ success: false, error: err.message || 'Run conversion error.' });
+      return res.json({
+        success: true,
+        payrollRunId: run.id,
+        status: run.status,
+        stubsCreated: stubs.length,
+        totals: {
+          totalGross: fromCents(totalGrossCents),
+          totalEmployeeTaxes: fromCents(totalEmployeeTaxesCents),
+          totalEmployerTaxes: fromCents(totalEmployerTaxesCents),
+          totalNetPay: fromCents(totalNetPayCents),
+          totalCompanyCost: fromCents(totalCompanyCostCents),
+        },
+      });
+    } catch (err: unknown) {
+      return sendSafeError(res, err, 500, 'Failed to convert provider audit report to payroll run.', 'providerAudit.convert');
     }
   }
 );

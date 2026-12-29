@@ -44,6 +44,9 @@ export default defineConfig(({ mode }) => {
     resolve: {
       alias: aliases,
     },
+    test: {
+      setupFiles: [path.resolve(__dirname, 'tests/setupEnv.ts')],
+    },
     optimizeDeps: {
       exclude: ['taxshield-ledger-core'],
     },

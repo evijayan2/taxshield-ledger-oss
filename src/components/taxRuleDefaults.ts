@@ -16,6 +16,4 @@ export interface TaxRuleAdminItem {
   ruleData?: any;
 }
 
-export const DEFAULT_TAX_RULES: TaxRuleAdminItem[] = [];
-
 

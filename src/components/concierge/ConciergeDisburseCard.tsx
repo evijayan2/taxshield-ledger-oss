@@ -23,7 +23,7 @@ export function ConciergeDisburseCard({
   const [mercuryStatus, setMercuryStatus] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
   const pendingStubs = currentStubs.filter((s) => s.disbursementStatus !== 'PAID' && s.netPay > 0);
-  const hasMercuryKey = Boolean(company.mercuryApiKey?.trim());
+  const hasMercuryKey = Boolean(company.mercuryApiKeyConfigured || company.mercuryApiKey?.trim());
 
   const handlePayViaMercury = async () => {
     if (!hasMercuryKey || pendingStubs.length === 0) return;
@@ -33,23 +33,29 @@ export function ConciergeDisburseCard({
     try {
       for (const stub of pendingStubs) {
         const emp = employees.find((e) => e.id === stub.employeeId);
-        if (!emp?.routingNumber || !emp?.accountNumber) {
+        const hasConfiguredBank = Boolean(
+          (emp?.routingNumber && emp?.accountNumber) || emp?.bankAccountMasked
+        );
+        if (!hasConfiguredBank) {
           throw new Error(`${emp ? `${emp.firstName} ${emp.lastName}` : 'Employee'} is missing bank routing or account number.`);
         }
+        const isUnmaskedRouting = Boolean(emp?.routingNumber && !emp.routingNumber.includes('•'));
+        const isUnmaskedAccount = Boolean(emp?.accountNumber && !emp.accountNumber.includes('•'));
         const res = await fetch('/api/mercury/disburse-salary', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            apiKey: company.mercuryApiKey,
+            ...(company.mercuryApiKey ? { apiKey: company.mercuryApiKey } : {}),
             environment: company.mercuryEnvironment || 'SANDBOX',
             accountId: company.mercuryAccountId,
             payStubId: stub.id,
-            employeeName: `${emp.firstName} ${emp.lastName}`,
-            routingNumber: emp.routingNumber,
-            accountNumber: emp.accountNumber,
-            accountType: emp.accountType || 'CHECKING',
+            employeeId: emp?.id,
+            employeeName: `${emp?.firstName ?? ''} ${emp?.lastName ?? ''}`.trim(),
+            ...(isUnmaskedRouting ? { routingNumber: emp!.routingNumber } : {}),
+            ...(isUnmaskedAccount ? { accountNumber: emp!.accountNumber } : {}),
+            accountType: emp?.accountType || 'CHECKING',
             amount: stub.netPay,
-            paymentReference: `Payroll ${payrollRun.payDate} - ${emp.firstName} ${emp.lastName}`,
+            paymentReference: `Payroll ${payrollRun.payDate} - ${emp?.firstName ?? ''} ${emp?.lastName ?? ''}`.trim(),
           }),
         });
         const data = await res.json();

@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { X, Send, Copy, Check, ShieldCheck, UserPlus, Users, ExternalLink, RefreshCw } from 'lucide-react';
-import { generateW9TokenPair } from 'taxshield-ledger-core';
+import { X, Send, Copy, Check, ShieldCheck, UserPlus, Users, ExternalLink, RefreshCw, AlertCircle } from 'lucide-react';
+import { SlideOverDrawer } from '../SlideOverDrawer';
 import { ContractorDetailsCard } from './ContractorDetailsCard';
 import { NewContractorForm, NewContractorInput } from './NewContractorForm';
 
@@ -52,6 +52,8 @@ export function W9InviteDrawer({
   const [inviteUrl, setInviteUrl] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [activeSummary, setActiveSummary] = useState<ActiveSummary | null>(null);
+  const [isGenerating, setIsGenerating] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   useEffect(() => {
     if (isOpen) {
@@ -61,6 +63,8 @@ export function W9InviteDrawer({
       setInviteUrl(null);
       setCopied(false);
       setActiveSummary(null);
+      setErrorMsg(null);
+      setIsGenerating(false);
     }
   }, [isOpen, initialContractorId, initialMode, hasExisting, contractors]);
 
@@ -68,48 +72,51 @@ export function W9InviteDrawer({
 
   const selectedContractor = contractors.find((c) => c.id === selectedContractorId) || contractors[0];
 
-  const buildInviteLink = (rawToken: string) => {
-    const origin = typeof window !== 'undefined' ? window.location.origin : 'http://localhost:5173';
-    return `${origin}/onboard/w9?token=${rawToken}`;
-  };
-
-  const syncBackendInvite = (empId: string, name: string) => {
-    fetch('/api/contractors/invite-w9', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ employeeId: empId, contractorName: name, companyName }),
-    }).catch(() => {
-      // Backend sync fallback for standalone/offline mode
-    });
+  const requestServerInvite = async (
+    empId: string,
+    summary: ActiveSummary
+  ): Promise<void> => {
+    setIsGenerating(true);
+    setErrorMsg(null);
+    try {
+      const res = await fetch('/api/contractors/invite-w9', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ employeeId: empId, contractorName: summary.name, companyName }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.inviteUrl) {
+        throw new Error(data?.error || 'Failed to generate W-9 invitation link on the server.');
+      }
+      onInviteGenerated(empId, String(data.tokenHash || ''));
+      setActiveSummary(summary);
+      setInviteUrl(String(data.inviteUrl));
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Unable to reach server to create invite link.';
+      setErrorMsg(message);
+    } finally {
+      setIsGenerating(false);
+    }
   };
 
   const handleGenerateExisting = () => {
-    if (!selectedContractor) return;
-    const { rawToken, tokenHash } = generateW9TokenPair();
-    onInviteGenerated(selectedContractor.id, tokenHash);
-    syncBackendInvite(selectedContractor.id, selectedContractor.name);
-
-    setActiveSummary({
+    if (!selectedContractor || isGenerating) return;
+    void requestServerInvite(selectedContractor.id, {
       name: selectedContractor.name,
       email: selectedContractor.email,
       businessName: selectedContractor.businessName || undefined,
     });
-    setInviteUrl(buildInviteLink(rawToken));
   };
 
   const handleAddNewContractor = (input: NewContractorInput) => {
+    if (isGenerating) return;
     const contractorId = onAddContractor ? onAddContractor(input) : `contractor_${Date.now()}`;
     const fullName = `${input.firstName} ${input.lastName}`;
-    const { rawToken, tokenHash } = generateW9TokenPair();
-    onInviteGenerated(contractorId, tokenHash);
-    syncBackendInvite(contractorId, fullName);
-
-    setActiveSummary({
+    void requestServerInvite(contractorId, {
       name: fullName,
       email: input.email,
       businessName: input.businessName,
     });
-    setInviteUrl(buildInviteLink(rawToken));
   };
 
   const handleCopy = () => {
@@ -120,10 +127,12 @@ export function W9InviteDrawer({
   };
 
   return (
-    <div className="fixed inset-0 z-50 overflow-hidden bg-slate-900/60 backdrop-blur-sm">
-      <div className="fixed inset-y-0 right-0 flex max-w-full pl-0 sm:pl-10">
-        <div className="w-screen max-w-lg animate-in slide-in-from-right duration-300">
-          <div className="flex h-full flex-col bg-white dark:bg-slate-900 border-l border-slate-200 dark:border-slate-800 shadow-2xl">
+    <SlideOverDrawer
+      isOpen={isOpen}
+      onClose={onClose}
+      titleId="w9-invite-drawer-title"
+      widthClass="max-w-lg"
+    >
             {/* Header */}
             <div className="flex items-center justify-between px-6 py-5 border-b border-slate-200 dark:border-slate-800">
               <div className="flex items-center gap-3">
@@ -131,23 +140,23 @@ export function W9InviteDrawer({
                   <ShieldCheck className="w-5 h-5" />
                 </div>
                 <div>
-                  <h2 className="text-lg font-bold text-slate-900 dark:text-white">Form W-9 Invitation</h2>
+                  <h2 id="w9-invite-drawer-title" className="text-lg font-bold text-slate-900 dark:text-white">Form W-9 Invitation</h2>
                   <p className="text-xs text-slate-500 dark:text-slate-400">Secure Tokenized Contractor Onboarding</p>
                 </div>
               </div>
-              <button onClick={onClose} className="p-2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded-lg">
+              <button type="button" onClick={onClose} aria-label="Close Form W-9 invitation drawer" className="p-2 text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 rounded-lg cursor-pointer">
                 <X className="w-5 h-5" />
               </button>
             </div>
 
             {/* Mode Switcher Tabs */}
             {!inviteUrl && (
-              <div className="px-6 pt-4 border-b border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-850">
+              <div className="px-6 pt-4 border-b border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/40">
                 <div className="flex space-x-2">
                   <button
                     type="button"
                     onClick={() => setMode('new')}
-                    className={`flex items-center gap-1.5 pb-2.5 px-3 text-xs font-semibold border-b-2 transition-colors ${
+                    className={`flex items-center gap-1.5 pb-2.5 px-3 text-xs font-semibold border-b-2 transition-colors cursor-pointer ${
                       mode === 'new'
                         ? 'border-indigo-600 text-indigo-600 dark:text-indigo-400'
                         : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
@@ -163,8 +172,8 @@ export function W9InviteDrawer({
                       mode === 'existing'
                         ? 'border-indigo-600 text-indigo-600 dark:text-indigo-400'
                         : !hasExisting
-                        ? 'border-transparent text-slate-300 dark:text-slate-600 cursor-not-allowed'
-                        : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+                        ? 'border-transparent text-slate-400 dark:text-slate-600 cursor-not-allowed'
+                        : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer'
                     }`}
                   >
                     <Users className="w-3.5 h-3.5" /> Select Existing ({contractors.length})
@@ -175,6 +184,13 @@ export function W9InviteDrawer({
 
             {/* Body */}
             <div className="flex-1 overflow-y-auto p-6 space-y-5">
+              {errorMsg && (
+                <div role="alert" className="p-3 rounded-lg border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-rose-800 dark:text-rose-200 text-xs flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600 dark:text-rose-400" />
+                  <span>{errorMsg}</span>
+                </div>
+              )}
+
               {!inviteUrl ? (
                 <>
                   {mode === 'new' ? (
@@ -182,10 +198,11 @@ export function W9InviteDrawer({
                   ) : (
                     <div className="space-y-4">
                       <div>
-                        <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                        <label htmlFor="w9-contractor-select" className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                           Select Contractor from Roster
                         </label>
                         <select
+                          id="w9-contractor-select"
                           value={selectedContractorId}
                           onChange={(e) => setSelectedContractorId(e.target.value)}
                           className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:ring-2 focus:ring-indigo-500 focus:outline-none"
@@ -210,10 +227,11 @@ export function W9InviteDrawer({
                       <button
                         type="button"
                         onClick={handleGenerateExisting}
-                        className="w-full py-2.5 text-sm font-semibold text-white bg-indigo-600 hover:bg-indigo-500 rounded-lg shadow-sm flex items-center justify-center gap-2 transition-colors"
+                        disabled={isGenerating}
+                        className="w-full py-2.5 text-sm font-semibold text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 rounded-lg shadow-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
                       >
                         <Send className="w-4 h-4" />
-                        Generate Secure Invite Link
+                        {isGenerating ? 'Generating Invite Link...' : 'Generate Secure Invite Link'}
                       </button>
                     </div>
                   )}
@@ -244,7 +262,7 @@ export function W9InviteDrawer({
                     <button
                       type="button"
                       onClick={handleCopy}
-                      className="w-full py-2.5 text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-500 rounded-lg shadow-sm flex items-center justify-center gap-2 transition-colors"
+                      className="w-full py-2.5 text-sm font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg shadow-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
                     >
                       {copied ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
                       {copied ? 'Copied to Clipboard!' : 'Copy Invitation Link'}
@@ -252,15 +270,18 @@ export function W9InviteDrawer({
                     <a
                       href={inviteUrl}
                       target="_blank"
-                      rel="noreferrer"
+                      rel="noopener noreferrer"
                       className="w-full py-2 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg flex items-center justify-center gap-1.5 transition-colors"
                     >
                       <ExternalLink className="w-3.5 h-3.5" /> Preview Form W-9 As Contractor
                     </a>
                     <button
                       type="button"
-                      onClick={() => setInviteUrl(null)}
-                      className="w-full py-2 text-xs text-indigo-600 dark:text-indigo-400 hover:underline flex items-center justify-center gap-1"
+                      onClick={() => {
+                        setInviteUrl(null);
+                        setErrorMsg(null);
+                      }}
+                      className="w-full py-2 text-xs text-indigo-600 dark:text-indigo-400 hover:underline flex items-center justify-center gap-1 cursor-pointer"
                     >
                       <RefreshCw className="w-3 h-3" /> Invite another contractor
                     </button>
@@ -274,14 +295,11 @@ export function W9InviteDrawer({
               <button
                 type="button"
                 onClick={onClose}
-                className="px-4 py-2 text-sm font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg"
+                className="px-4 py-2 text-sm font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg cursor-pointer"
               >
                 Close
               </button>
             </div>
-          </div>
-        </div>
-      </div>
-    </div>
+    </SlideOverDrawer>
   );
 }

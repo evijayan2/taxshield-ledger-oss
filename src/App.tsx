@@ -18,6 +18,8 @@ import { DatabaseOfflineBanner } from './components/DatabaseOfflineBanner';
 import { ToastNotification } from './components/ToastNotification';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { isOrgConfigured } from './utils/storage';
+import { isDatabaseOffline } from './utils/api';
+import { sanitizeClientAuditPayload } from './utils/auditLogger';
 import { useAppState } from './hooks/useAppState';
 import { getTaskTaxYear, isFutureYear, isFutureDateString } from './utils/taxEngine';
 import { resolve1099NecThreshold } from 'taxshield-ledger-core';
@@ -142,8 +144,20 @@ function MainAppContent({ state }: { state: ReturnType<typeof useAppState> }) {
     dismissToast,
   } = state;
 
-  const { user, membership, isOwner, isEmployee, isReadOnly, employeeProfile, signOut } = useAuth();
-  const [activeTab, setActiveTab] = useState<NavigationTab>(() => (isEmployee ? 'MY_DOCUMENTS' : 'DASHBOARD'));
+  const { user, isOwner, isEmployee, isReadOnly, employeeProfile, signOut } = useAuth();
+  const [activeTab, setActiveTab] = useState<NavigationTab>(() => {
+    const defaultTab: NavigationTab = isEmployee ? 'MY_DOCUMENTS' : 'DASHBOARD';
+    if (typeof window === 'undefined') return defaultTab;
+    const hash = window.location.hash.replace(/^#\/?/, '').trim().toUpperCase();
+    const validTabs = (isEmployee ? EMPLOYEE_HUBS : OWNER_HUBS).flatMap(h => h.items.map(i => i.id));
+    return (validTabs.includes(hash as NavigationTab) ? hash : defaultTab) as NavigationTab;
+  });
+
+  React.useEffect(() => {
+    if (typeof window !== 'undefined' && activeTab) {
+      window.history.replaceState(null, '', `#${activeTab.toLowerCase()}`);
+    }
+  }, [activeTab]);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [showOnboarding, setShowOnboarding] = useState(false);
@@ -161,7 +175,7 @@ function MainAppContent({ state }: { state: ReturnType<typeof useAppState> }) {
   // Prompt for company setup automatically when no company is configured and initial data fetch is finished
   const shouldShowOnboardingModal = showOnboarding || (!isConfigured && !isInitialLoading && dbStatus?.connected && isOwner);
 
-  const isDbOffline = !isInitialLoading && Boolean(dbStatus && !dbStatus.connected);
+  const isDbOffline = !isInitialLoading && isDatabaseOffline(dbStatus);
   const currentActiveTaxYear = data.activeTaxYear || 2026;
   const pendingTaxCount = (data.complianceTasks || []).filter(
     (t) => getTaskTaxYear(t) === currentActiveTaxYear && t.status !== 'FILED'
@@ -222,8 +236,10 @@ function MainAppContent({ state }: { state: ReturnType<typeof useAppState> }) {
 
       {/* Main Content Area */}
       <div className={`flex-1 transition-all duration-300 min-w-0 ml-0 ${sidebarCollapsed ? 'md:ml-20' : 'md:ml-64'}`}>
+        {/* Sticky Header + Contextual Sub-Nav Wrapper (scales safely with font-size changes) */}
+        <div className="sticky top-0 z-30">
         {/* Top Header Bar */}
-        <header className="sticky top-0 z-30 bg-white/80 dark:bg-slate-900/80 backdrop-blur-xl border-b border-slate-200 dark:border-slate-800/80 px-3 sm:px-6 py-2.5 sm:py-3.5 flex items-center justify-between gap-2">
+        <header className="bg-white/80 dark:bg-slate-900/80 backdrop-blur-xl border-b border-slate-200 dark:border-slate-800/80 px-3 sm:px-6 py-2.5 sm:py-3.5 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             {/* Mobile Hamburger Toggle Button */}
             <button
@@ -272,9 +288,11 @@ function MainAppContent({ state }: { state: ReturnType<typeof useAppState> }) {
                 </span>
               </div>
               <button
+                type="button"
                 onClick={signOut}
                 title="Log out"
-                className="p-1.5 text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 rounded-lg transition-colors cursor-pointer"
+                aria-label="Log out"
+                className="p-1.5 text-slate-500 dark:text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 rounded-lg transition-colors cursor-pointer"
               >
                 <LogOut className="w-4 h-4" />
               </button>
@@ -286,9 +304,9 @@ function MainAppContent({ state }: { state: ReturnType<typeof useAppState> }) {
         {activeHub && activeHub.items.length > 1 && (
           <nav
             aria-label="Contextual Sub Navigation"
-            className="sticky top-[49px] sm:top-[57px] z-20 bg-white/95 dark:bg-slate-900/95 backdrop-blur-xl border-b border-slate-200 dark:border-slate-800/80 px-3 sm:px-6 py-2 overflow-x-auto no-scrollbar flex items-center gap-1.5 sm:gap-2 shadow-2xs"
+            className="bg-white/95 dark:bg-slate-900/95 backdrop-blur-xl border-b border-slate-200 dark:border-slate-800/80 px-3 sm:px-6 py-2 overflow-x-auto no-scrollbar flex items-center gap-1.5 sm:gap-2 shadow-2xs"
           >
-            <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500 mr-1 sm:mr-2 shrink-0 hidden sm:flex">
+            <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mr-1 sm:mr-2 shrink-0 hidden sm:flex">
               <span>{activeHub.category}</span>
               <span>•</span>
             </div>
@@ -302,14 +320,14 @@ function MainAppContent({ state }: { state: ReturnType<typeof useAppState> }) {
                   onClick={() => setActiveTab(item.id)}
                   className={`min-h-[38px] sm:min-h-[34px] px-3 py-1.5 rounded-lg text-xs font-medium transition-all shrink-0 flex items-center gap-1.5 cursor-pointer ${
                     isSubActive
-                      ? 'bg-emerald-600 text-white shadow-xs font-semibold'
+                      ? 'bg-emerald-700 text-white shadow-xs font-semibold'
                       : 'text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800/60'
                   }`}
                 >
                   <Icon className={`w-3.5 h-3.5 shrink-0 ${isSubActive ? 'text-white' : 'text-slate-500 dark:text-slate-400'}`} />
                   <span>{item.shortLabel || item.label}</span>
                   {item.id === 'COMPLIANCE' && pendingTaxCount > 0 && (
-                    <span className="px-1.5 py-0.2 text-[9px] font-mono font-black rounded bg-amber-500 text-slate-950">
+                    <span className="px-1.5 py-0.5 text-[11px] font-mono font-black rounded bg-amber-500 text-slate-950">
                       {pendingTaxCount}
                     </span>
                   )}
@@ -318,6 +336,7 @@ function MainAppContent({ state }: { state: ReturnType<typeof useAppState> }) {
             })}
           </nav>
         )}
+        </div>
 
         {/* Onboarding Banner if not configured */}
         {!isConfigured && !isInitialLoading && (
@@ -330,8 +349,9 @@ function MainAppContent({ state }: { state: ReturnType<typeof useAppState> }) {
               </div>
             </div>
             <button
+              type="button"
               onClick={() => setShowOnboarding(true)}
-              className="w-full sm:w-auto px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold rounded-xl shadow-xs cursor-pointer transition-all shrink-0"
+              className="w-full sm:w-auto px-4 py-2 bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-bold rounded-xl shadow-xs cursor-pointer transition-all shrink-0"
             >
               Configure LLC & Tax Year
             </button>
@@ -340,7 +360,7 @@ function MainAppContent({ state }: { state: ReturnType<typeof useAppState> }) {
 
         {/* Dynamic Content Views with Suspense */}
         <main className="p-3 sm:p-4 md:p-6 overflow-x-hidden min-w-0">
-          <ErrorBoundary>
+          <ErrorBoundary resetKey={activeTab}>
             <Suspense fallback={<ViewLoadingSkeleton />}>
             {activeTab === 'DASHBOARD' && (
               <DashboardOverviewView data={data} onNavigateTab={setActiveTab} />
@@ -589,11 +609,7 @@ function MainAppContent({ state }: { state: ReturnType<typeof useAppState> }) {
                     ] : prev.generalExpenses,
                   }));
                 }}
-                onInviteGenerated={(contractorId, tokenHash) => {
-                  // Structured audit/console tracking
-                  void tokenHash;
-                  void contractorId;
-                }}
+                onInviteGenerated={() => {}}
                 onAddContractor={(newC) => {
                   const newId = `contractor_${Date.now()}`;
                   const newEmp: Employee = {
@@ -735,12 +751,14 @@ function MainAppContent({ state }: { state: ReturnType<typeof useAppState> }) {
                 onResetAllData={handleResetAllData}
                 onNavigateTab={(tab) => setActiveTab(tab as NavigationTab)}
                 onExportJSON={() => {
-                  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+                  const redacted = sanitizeClientAuditPayload(data);
+                  const blob = new Blob([JSON.stringify(redacted, null, 2)], { type: 'application/json' });
                   const url = URL.createObjectURL(blob);
                   const a = document.createElement('a');
                   a.href = url;
                   a.download = `taxshield_backup_${new Date().toISOString().split('T')[0]}.json`;
                   a.click();
+                  setTimeout(() => URL.revokeObjectURL(url), 1000);
                 }}
                 onImportJSON={(jsonData) => {
                   if (jsonData && typeof jsonData === 'object') {
@@ -795,20 +813,24 @@ export default function App() {
   const isW9Onboarding = typeof window !== 'undefined' && window.location.pathname.startsWith('/onboard/w9');
   if (isW9Onboarding) {
     return (
-      <FontSizeProvider>
-        <PublicW9OnboardingView />
-      </FontSizeProvider>
+      <ErrorBoundary>
+        <FontSizeProvider>
+          <PublicW9OnboardingView />
+        </FontSizeProvider>
+      </ErrorBoundary>
     );
   }
 
   return (
-    <FontSizeProvider>
-      <AuthProvider>
-        <AuthGate>
-          <AuthenticatedApp />
-        </AuthGate>
-      </AuthProvider>
-    </FontSizeProvider>
+    <ErrorBoundary>
+      <FontSizeProvider>
+        <AuthProvider>
+          <AuthGate>
+            <AuthenticatedApp />
+          </AuthGate>
+        </AuthProvider>
+      </FontSizeProvider>
+    </ErrorBoundary>
   );
 }
 

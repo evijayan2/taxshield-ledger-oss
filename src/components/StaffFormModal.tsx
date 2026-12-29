@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { useDialogA11y } from './SlideOverDrawer';
 import { X, User, DollarSign, Building, FileText, CheckCircle2, AlertCircle } from 'lucide-react';
 import { Employee } from '../types';
 import { formatPhoneNumber } from '../utils/validators';
@@ -53,6 +54,7 @@ export function StaffFormModal({
     setActiveTab('personal');
   }, [employee, isOpen, companyState]);
 
+  const dialogPanelRef = useDialogA11y({ isOpen: isOpen, onClose });
   if (!isOpen) return null;
 
   const handleBlur = (field: keyof Omit<Employee, 'id'>) => {
@@ -122,7 +124,8 @@ export function StaffFormModal({
     let ssnEncrypted = formData.ssnEncrypted;
     let ssnLastFour = formData.ssnLastFour;
 
-    if (plainSsn) {
+    // Ignore unchanged masked placeholder or already-encrypted ciphertext (PII-12)
+    if (plainSsn && !plainSsn.includes('•') && !plainSsn.startsWith('enc:v1:')) {
       const ssnDigits = plainSsn.replace(/\D/g, '');
       if (ssnDigits.length !== 9) {
         setTopError('Full SSN must be exactly 9 digits (XXX-XX-XXXX).');
@@ -173,10 +176,9 @@ export function StaffFormModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 overflow-hidden">
-      <div
-        className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm transition-opacity animate-in fade-in duration-300"
-        onClick={onClose}
+    <div ref={dialogPanelRef} tabIndex={-1} className="fixed inset-0 z-50 overflow-hidden" role="dialog" aria-modal="true" aria-label="Staff Member Form">
+      <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm transition-opacity animate-in fade-in duration-300"
+        onClick={onClose} aria-hidden="true"
       />
 
       <div className="fixed inset-y-0 right-0 max-w-2xl w-full flex pl-0 sm:pl-10">
@@ -195,7 +197,7 @@ export function StaffFormModal({
               onClick={onClose}
               type="button"
               className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
-            >
+             aria-label="Close">
               <X className="w-5 h-5" />
             </button>
           </div>

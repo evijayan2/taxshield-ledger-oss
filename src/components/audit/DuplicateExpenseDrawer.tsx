@@ -1,4 +1,5 @@
 import React from 'react';
+import { useDialogA11y } from '../SlideOverDrawer';
 import {
   X,
   AlertTriangle,
@@ -33,6 +34,7 @@ export function DuplicateExpenseDrawer({
   onKeepBoth,
   onDeleteCandidate,
 }: DuplicateExpenseDrawerProps) {
+  const dialogPanelRef = useDialogA11y({ isOpen: isOpen, onClose });
   if (!isOpen || !duplicate) return null;
 
   const { primary, duplicate: candidateB, severity, matchType, confidence, reasons, suggestedAction } = duplicate;
@@ -52,11 +54,10 @@ export function DuplicateExpenseDrawer({
       : 'Fuzzy Merchant Match';
 
   return (
-    <div className="fixed inset-0 z-50 overflow-hidden">
+    <div ref={dialogPanelRef} tabIndex={-1} className="fixed inset-0 z-50 overflow-hidden" role="dialog" aria-modal="true" aria-label="Duplicate Expense Review">
       {/* Backdrop */}
-      <div
-        className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm transition-opacity animate-in fade-in duration-300"
-        onClick={onClose}
+      <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm transition-opacity animate-in fade-in duration-300"
+        onClick={onClose} aria-hidden="true"
       />
 
       <div className="fixed inset-y-0 right-0 max-w-2xl w-full flex">
@@ -82,7 +83,7 @@ export function DuplicateExpenseDrawer({
               type="button"
               onClick={onClose}
               className="p-1.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded-lg cursor-pointer"
-            >
+             aria-label="Close">
               <X className="w-5 h-5" />
             </button>
           </div>

@@ -373,11 +373,11 @@ export function NavigationSidebar({
             ))}
           </select>
           {onOpenTaxYearSetup && (
-            <button
+            <button type="button"
               onClick={onOpenTaxYearSetup}
               title="Initialize or Edit Tax Year Setup"
               className="p-1.5 bg-emerald-50 dark:bg-emerald-950 hover:bg-emerald-100 dark:hover:bg-emerald-900 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800 rounded-md cursor-pointer transition-colors shadow-2xs"
-            >
+             aria-label="Initialize or Edit Tax Year Setup">
               <Plus className="w-3.5 h-3.5" />
             </button>
           )}
@@ -410,7 +410,7 @@ export function NavigationSidebar({
 
         {/* Search Results Summary & Global Toggle */}
         {!searchQuery && !isEmployee && (
-          <div className="flex items-center justify-between pt-1.5 px-0.5 text-[9px] text-slate-400 dark:text-slate-500 font-medium">
+          <div className="flex items-center justify-between pt-1.5 px-0.5 text-[11px] text-slate-400 dark:text-slate-500 font-medium">
             <span>Sections</span>
             <div className="flex items-center gap-1.5">
               <button
@@ -435,7 +435,7 @@ export function NavigationSidebar({
         {searchQuery && (
           <div className="flex items-center justify-between pt-1.5 px-0.5 text-[10px] text-emerald-600 dark:text-emerald-400 font-semibold font-mono">
             <span>{totalMatches} page{totalMatches === 1 ? '' : 's'} found</span>
-            <span className="text-[9px] text-slate-400 font-sans">Press Enter to open</span>
+            <span className="text-[11px] text-slate-400 font-sans">Press Enter to open</span>
           </div>
         )}
       </div>
@@ -476,7 +476,7 @@ export function NavigationSidebar({
                 >
                   <div className="flex items-center gap-1.5">
                     <span>{section.category}</span>
-                    <span className={`text-[9px] font-mono px-1.5 py-0.2 rounded-full font-normal ${
+                    <span className={`text-[11px] font-mono px-1.5 py-0.2 rounded-full font-normal ${
                       containsActive 
                         ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300' 
                         : 'bg-slate-100 dark:bg-slate-800 text-slate-400 dark:text-slate-500'
@@ -523,7 +523,7 @@ export function NavigationSidebar({
                             {item.label}
                           </span>
                           {item.id === 'COMPLIANCE' && pendingTaxCount > 0 && (
-                            <span className={`px-1.5 py-0.5 text-[9px] font-mono font-black rounded-md bg-amber-500 text-slate-950 shadow-xs animate-pulse ${
+                            <span className={`px-1.5 py-0.5 text-[11px] font-mono font-black rounded-md bg-amber-500 text-slate-950 shadow-xs animate-pulse ${
                               collapsed ? 'inline md:hidden' : 'inline'
                             }`}>
                               DUE

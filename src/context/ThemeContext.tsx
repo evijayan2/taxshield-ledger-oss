@@ -15,15 +15,23 @@ const ThemeContext = createContext<ThemeContextType | undefined>(undefined);
  */
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const [theme, setTheme] = useState<Theme>(() => {
-    const saved = localStorage.getItem('taxshield_theme') as Theme;
-    if (saved === 'dark' || saved === 'light') {
-      return saved;
+    try {
+      const saved = localStorage.getItem('taxshield_theme') as Theme;
+      if (saved === 'dark' || saved === 'light') {
+        return saved;
+      }
+    } catch {
+      // Storage unavailable (e.g. restricted private mode)
     }
     return 'dark';
   });
 
   useEffect(() => {
-    localStorage.setItem('taxshield_theme', theme);
+    try {
+      localStorage.setItem('taxshield_theme', theme);
+    } catch {
+      // Storage unavailable
+    }
     if (theme === 'dark') {
       document.documentElement.classList.add('dark');
     } else {
@@ -37,9 +45,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
 
   return (
     <ThemeContext.Provider value={{ theme, setTheme, toggleTheme }}>
-      <div className={theme === 'dark' ? 'dark' : ''}>
-        {children}
-      </div>
+      {children}
     </ThemeContext.Provider>
   );
 }

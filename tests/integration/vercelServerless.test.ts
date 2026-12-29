@@ -42,13 +42,14 @@ describe('Vercel Serverless Function Handler (taxshield-ledger-oss)', () => {
     expect(typeof body.time).toBe('string');
   });
 
-  it('responds with 200 OK on GET /api/postgres/status in serverless context', async () => {
+  it('requires authentication for GET /api/postgres/status in serverless context', async () => {
+    // Database status is never exposed to unauthenticated callers.
     const res = await fetch(`${baseUrl}/api/postgres/status`);
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(401);
 
-    const body = (await res.json()) as { configured: boolean; connected: boolean };
-    expect(typeof body.configured).toBe('boolean');
-    expect(typeof body.connected).toBe('boolean');
+    const body = (await res.json()) as { configured?: boolean; connected?: boolean };
+    expect(body.configured).toBeUndefined();
+    expect(body.connected).toBeUndefined();
   });
 
   it('respects TAXPACK_SERVER_URL environment variable', () => {

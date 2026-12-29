@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { useDialogA11y } from '../SlideOverDrawer';
 import { X, Building2, User, Mail, Phone, MapPin, FileText, Check } from 'lucide-react';
 import type { Customer } from 'taxshield-ledger-core';
 
@@ -24,6 +25,7 @@ export function CustomerDrawer({ isOpen, onClose, onSaveCustomer, initialCustome
   const [notes, setNotes] = useState(initialCustomer?.notes || '');
   const [error, setError] = useState<string | null>(null);
 
+  const dialogPanelRef = useDialogA11y({ isOpen: isOpen, onClose });
   if (!isOpen) return null;
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -52,7 +54,7 @@ export function CustomerDrawer({ isOpen, onClose, onSaveCustomer, initialCustome
   };
 
   return (
-    <div className="fixed inset-0 z-50 overflow-hidden bg-slate-900/60 backdrop-blur-sm">
+    <div ref={dialogPanelRef} tabIndex={-1} className="fixed inset-0 z-50 overflow-hidden bg-slate-900/60 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label="Customer Details">
       <div className="fixed inset-y-0 right-0 flex max-w-full pl-0 sm:pl-10">
         <div className="w-screen max-w-md animate-in slide-in-from-right duration-300">
           <div className="flex h-full flex-col bg-white dark:bg-slate-900 border-l border-slate-200 dark:border-slate-800 shadow-2xl">
@@ -69,7 +71,7 @@ export function CustomerDrawer({ isOpen, onClose, onSaveCustomer, initialCustome
                   <p className="text-xs text-slate-500 dark:text-slate-400">Accounts Receivable Customer Directory</p>
                 </div>
               </div>
-              <button onClick={onClose} className="p-2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded-lg">
+              <button type="button" onClick={onClose} className="p-2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded-lg" aria-label="Close">
                 <X className="w-5 h-5" />
               </button>
             </div>

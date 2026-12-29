@@ -96,7 +96,7 @@ describe('W2 & W3 Data Engine', () => {
 
   it('should format masked SSN correctly', () => {
     expect(formatMaskedSsn('1234')).toBe('XXX-XX-1234');
-    expect(formatMaskedSsn('123456789')).toBe('123-45-6789');
+    expect(formatMaskedSsn('123456789')).toBe('XXX-XX-6789');
   });
 
   it('should calculate individual W2 boxes from pay stubs', () => {

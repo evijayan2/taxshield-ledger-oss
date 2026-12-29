@@ -92,7 +92,7 @@ export function ProviderVarianceTable({ comparisons }: ProviderVarianceTableProp
                               </div>
                               <p className="mt-1 text-[10px] opacity-90">{v.explanation}</p>
                               {v.statutoryCitation && (
-                                <p className="mt-0.5 text-[9px] font-semibold tracking-wide uppercase opacity-75">
+                                <p className="mt-0.5 text-[11px] font-semibold tracking-wide uppercase opacity-75">
                                   Ref: {v.statutoryCitation}
                                 </p>
                               )}

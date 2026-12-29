@@ -51,11 +51,11 @@ describe('w2w3PdfBuilder', () => {
 
   const baseW2: W2EmployeeSummary = {
     employeeId: 'emp-12345678',
-    employeeName: 'Abirami Natarajan',
-    employeeFirstName: 'Abirami',
-    employeeLastName: 'Natarajan',
-    employeeSsn: 'XXX-XX-7890',
-    employeeAddress: '542 Prizer ct',
+    employeeName: 'Alex Employee',
+    employeeFirstName: 'Alex',
+    employeeLastName: 'Employee',
+    employeeSsn: 'XXX-XX-0001',
+    employeeAddress: '200 Example Ave',
     employeeCityStateZip: 'Downingtown, PA 19335',
     boxes: {
       box1Wages: 800,

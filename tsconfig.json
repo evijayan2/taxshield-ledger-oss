@@ -19,6 +19,9 @@
       "@/*": [
         "./*"
       ],
+      "@prisma/client": [
+        "./node_modules/@prisma/client"
+      ],
       "taxshield-ledger-core/server": [
         "../shared-core/src/server.ts",
         "./shared-core/src/server.ts"

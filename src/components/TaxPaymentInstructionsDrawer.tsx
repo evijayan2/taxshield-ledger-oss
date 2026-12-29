@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { useDialogA11y } from './SlideOverDrawer';
 import { 
   X, 
   ExternalLink, 
@@ -48,7 +49,7 @@ export function TaxPaymentInstructionsDrawer({
   const isAlreadyPaid = task?.status === 'FILED' || Boolean(task?.confirmationNumber);
 
   const handlePayMercury = async () => {
-    if (!task || !org?.mercuryApiKey) return;
+    if (!task || (!org?.mercuryApiKey && !org?.mercuryApiKeyConfigured)) return;
     if (isFutureYearTask) {
       setMercuryPaymentResult({
         success: false,
@@ -71,7 +72,7 @@ export function TaxPaymentInstructionsDrawer({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          apiKey: org.mercuryApiKey,
+          ...(org.mercuryApiKey ? { apiKey: org.mercuryApiKey } : {}),
           environment: org.mercuryEnvironment || 'SANDBOX',
           accountId: org.mercuryAccountId || 'acc_default',
           task,
@@ -110,6 +111,7 @@ export function TaxPaymentInstructionsDrawer({
 
   // Match guide by explicit guideKey prop, task formIdentifier, or jurisdiction
   let resolvedGuideKey = guideKey || 'FEDERAL_941';
+  const dialogPanelRef = useDialogA11y({ isOpen: true, onClose });
   if (!guideKey && task) {
     if (task.formIdentifier === 'REV_1667' || task.jurisdiction?.includes('SIT')) {
       resolvedGuideKey = 'PA_SIT_REV1667';
@@ -134,7 +136,8 @@ export function TaxPaymentInstructionsDrawer({
   const handleConfirmSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (isFutureYearTask) return;
-    const refNum = confirmationInput.trim() || `CONF-${Math.floor(Math.random() * 899999 + 100000)}`;
+    const refNum = confirmationInput.trim();
+    if (!refNum) return;
     if (task && onMarkTaskFiled) {
       onMarkTaskFiled(task.id, refNum, task);
     }
@@ -149,7 +152,7 @@ export function TaxPaymentInstructionsDrawer({
   const portalShortName = guide?.portalName ? guide.portalName.split(' ')[0] : 'Portal';
 
   return (
-    <div className="fixed inset-0 z-50 overflow-hidden bg-slate-900/60 backdrop-blur-sm flex justify-end transition-opacity animate-in fade-in duration-200">
+    <div ref={dialogPanelRef} tabIndex={-1} className="fixed inset-0 z-50 overflow-hidden bg-slate-900/60 backdrop-blur-sm flex justify-end transition-opacity animate-in fade-in duration-200" role="dialog" aria-modal="true" aria-label="Tax Payment Instructions">
       <div className="relative w-full max-w-2xl bg-white dark:bg-slate-900 text-slate-900 dark:text-white border-l border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col h-full overflow-hidden slide-in-from-right duration-300">
         
         {/* Drawer Header */}
@@ -168,11 +171,11 @@ export function TaxPaymentInstructionsDrawer({
             </p>
           </div>
 
-          <button
+          <button type="button"
             onClick={onClose}
             className="p-2 text-slate-400 hover:text-slate-700 dark:hover:text-white rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
             title="Close Drawer"
-          >
+           aria-label="Close Drawer">
             <X className="w-5 h-5" />
           </button>
         </div>
@@ -191,21 +194,21 @@ export function TaxPaymentInstructionsDrawer({
                     <p className="text-[11px] text-emerald-700 dark:text-emerald-300">This tax return has already been remitted and logged in the audit trail.</p>
                   </div>
                 </div>
-                <span className="px-2.5 py-1 rounded-full text-[10px] font-extrabold bg-emerald-600 text-slate-900 uppercase tracking-wider">
+                <span className="px-2.5 py-1 rounded-full text-[10px] font-extrabold bg-emerald-700 text-white uppercase tracking-wider">
                   FILED & PAID
                 </span>
               </div>
               <div className="grid grid-cols-3 gap-2 pt-2 border-t border-emerald-200 dark:border-emerald-800 font-mono text-[11px] text-emerald-950 dark:text-emerald-100">
                 <div>
-                  <span className="text-[9px] uppercase font-bold text-emerald-700 dark:text-emerald-400 block font-sans">Confirmation Ref / ACH ID</span>
+                  <span className="text-[11px] uppercase font-bold text-emerald-700 dark:text-emerald-400 block font-sans">Confirmation Ref / ACH ID</span>
                   <span className="font-bold">{task?.confirmationNumber || 'LOGGED'}</span>
                 </div>
                 <div>
-                  <span className="text-[9px] uppercase font-bold text-emerald-700 dark:text-emerald-400 block font-sans">Filing Date</span>
+                  <span className="text-[11px] uppercase font-bold text-emerald-700 dark:text-emerald-400 block font-sans">Filing Date</span>
                   <span>{task?.filedDate || new Date().toISOString().split('T')[0]}</span>
                 </div>
                 <div>
-                  <span className="text-[9px] uppercase font-bold text-emerald-700 dark:text-emerald-400 block font-sans">Amount Remitted</span>
+                  <span className="text-[11px] uppercase font-bold text-emerald-700 dark:text-emerald-400 block font-sans">Amount Remitted</span>
                   <span className="font-bold text-emerald-700 dark:text-emerald-300">${amountDue.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                 </div>
               </div>
@@ -406,6 +409,7 @@ export function TaxPaymentInstructionsDrawer({
                 <div className="flex gap-2">
                   <input
                     type="text"
+                    required
                     value={confirmationInput}
                     onChange={(e) => setConfirmationInput(e.target.value)}
                     placeholder="e.g. EFTPS-98472918 or myPATH-30492"
@@ -413,9 +417,9 @@ export function TaxPaymentInstructionsDrawer({
                   />
                   <button
                     type="submit"
-                    disabled={isFutureYearTask}
+                    disabled={isFutureYearTask || !confirmationInput.trim()}
                     className={`px-4 py-2 text-xs font-bold rounded-xl transition flex items-center gap-1.5 ${
-                      isFutureYearTask
+                      isFutureYearTask || !confirmationInput.trim()
                         ? 'bg-slate-200 dark:bg-slate-800 text-slate-400 dark:text-slate-500 cursor-not-allowed border border-slate-300 dark:border-slate-700'
                         : 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-md shadow-emerald-600/20 cursor-pointer'
                     }`}

@@ -53,6 +53,14 @@ export function PublicW9OnboardingView() {
     const tokenParam = params.get('token') || '';
     setToken(tokenParam);
 
+    // Strip bearer token from URL bar / browser history immediately (PII-05)
+    if (tokenParam && typeof window !== 'undefined' && window.history?.replaceState) {
+      params.delete('token');
+      const nextSearch = params.toString();
+      const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`;
+      window.history.replaceState(null, '', nextUrl);
+    }
+
     if (!tokenParam) {
       setVerifying(false);
       setVerification({ valid: false, error: 'No invitation token was provided in the URL.' });
@@ -70,12 +78,10 @@ export function PublicW9OnboardingView() {
           setVerification({ valid: false, error: data.error || 'Invalid or expired invitation token.' });
         }
       })
-      .catch((err) => {
-        // Fallback for offline/standalone mode
+      .catch(() => {
         setVerification({
-          valid: true,
-          contractorName: 'Independent Contractor',
-          companyName: 'Client Micro-LLC',
+          valid: false,
+          error: 'Unable to verify invitation link right now. Please check your connection and try again.',
         });
       })
       .finally(() => {
@@ -337,8 +343,10 @@ export function PublicW9OnboardingView() {
 
               <div>
                 <input
-                  type="text"
+                  type="password"
                   required
+                  autoComplete="off"
+                  inputMode="numeric"
                   placeholder={tinType === 'SSN' ? 'XXX-XX-XXXX' : 'XX-XXXXXXX'}
                   value={rawTin}
                   onChange={(e) => {

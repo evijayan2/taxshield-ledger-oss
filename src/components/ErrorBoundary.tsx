@@ -3,6 +3,7 @@ import { AlertCircle, RefreshCw } from 'lucide-react';
 
 interface ErrorBoundaryProps {
   children: ReactNode;
+  resetKey?: string | number;
 }
 
 interface ErrorBoundaryState {
@@ -11,7 +12,7 @@ interface ErrorBoundaryState {
 }
 
 /**
- * Catches uncaught runtime errors in tab views to prevent blank screens.
+ * Catches uncaught runtime errors in views to prevent blank screens.
  */
 export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
   override state: ErrorBoundaryState = { hasError: false, error: null };
@@ -22,6 +23,12 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
 
   static getDerivedStateFromError(error: Error): ErrorBoundaryState {
     return { hasError: true, error };
+  }
+
+  override componentDidUpdate(prevProps: ErrorBoundaryProps) {
+    if (this.state.hasError && prevProps.resetKey !== this.props.resetKey) {
+      this.setState({ hasError: false, error: null });
+    }
   }
 
   override componentDidCatch(error: Error, errorInfo: ErrorInfo) {
@@ -48,8 +55,9 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
                   {this.state.error?.message || 'Unknown render error'}
                 </p>
                 <button
+                  type="button"
                   onClick={() => this.setState({ hasError: false, error: null })}
-                  className="mt-4 inline-flex items-center gap-2 px-4 py-2 bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs rounded-xl shadow-xs cursor-pointer transition-colors"
+                  className="mt-4 inline-flex items-center gap-2 px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs rounded-xl shadow-xs cursor-pointer transition-colors"
                 >
                   <RefreshCw className="w-3.5 h-3.5" />
                   Reset View

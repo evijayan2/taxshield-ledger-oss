@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { useDialogA11y } from './SlideOverDrawer';
 import { Sparkles, X, CheckCircle2, AlertCircle } from 'lucide-react';
 import {
   decomposePayStubsToLiabilities,
@@ -99,7 +100,9 @@ export function PaymentConciergeDrawer({
           setUploadTemplates(data.templates);
         }
       })
-      .catch(() => {});
+      .catch((err) => {
+        console.warn('Failed to load upload templates:', err);
+      });
 
     return () => {
       cancelled = true;
@@ -107,6 +110,7 @@ export function PaymentConciergeDrawer({
     };
   }, [isOpen, payrollRun, company.id, fallbackSummary]);
 
+  const dialogPanelRef = useDialogA11y({ isOpen: Boolean(isOpen && payrollRun), onClose });
   if (!isOpen || !payrollRun) return null;
 
   const handleSettleFederal = async (conf: string) => {
@@ -166,8 +170,8 @@ export function PaymentConciergeDrawer({
   };
 
   return (
-    <div className="fixed inset-0 z-50 overflow-hidden" role="dialog" aria-modal="true">
-      <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm transition-opacity" onClick={onClose} />
+    <div ref={dialogPanelRef} tabIndex={-1} className="fixed inset-0 z-50 overflow-hidden" role="dialog" aria-modal="true" aria-label="Payment Concierge">
+      <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm transition-opacity" onClick={onClose} aria-hidden="true" />
       <div className="fixed inset-y-0 right-0 max-w-2xl w-full flex">
         <div className="glass-panel w-full border-l border-slate-200 dark:border-slate-800 shadow-2xl overflow-y-auto flex flex-col h-full animate-in slide-in-from-right duration-300 p-6 space-y-6 text-xs text-slate-900 dark:text-slate-100">
           <div className="flex items-start justify-between border-b border-slate-200 dark:border-slate-800 pb-4">
@@ -183,7 +187,7 @@ export function PaymentConciergeDrawer({
                 Disburse salaries and remit statutory liabilities without paid payroll intermediaries.
               </p>
             </div>
-            <button onClick={onClose} className="p-1 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer" aria-label="Close">
+            <button type="button" onClick={onClose} className="p-1 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer" aria-label="Close">
               <X className="w-5 h-5" />
             </button>
           </div>

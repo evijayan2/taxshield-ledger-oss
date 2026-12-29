@@ -49,8 +49,8 @@ jobs:
 
       - name: Install Dependencies
         run: |
-          (cd ../shared-core && pnpm install --no-frozen-lockfile && pnpm exec prisma generate)
-          pnpm install --no-frozen-lockfile
+          (cd ../shared-core && pnpm install --frozen-lockfile && pnpm exec prisma generate)
+          pnpm install --frozen-lockfile
           pnpm exec prisma generate
 
       - name: Setup Database Schema

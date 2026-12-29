@@ -74,9 +74,8 @@ export function TimesheetForm({
   return (
     <div className="fixed inset-0 z-50 overflow-hidden">
       {/* Dark backdrop blur */}
-      <div
-        className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm transition-opacity animate-in fade-in duration-300"
-        onClick={onClose}
+      <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm transition-opacity animate-in fade-in duration-300"
+        onClick={onClose} aria-hidden="true"
       />
 
       {/* Slide-over Drawer Panel */}
@@ -87,10 +86,10 @@ export function TimesheetForm({
               <Clock className="w-5 h-5 text-indigo-600 dark:text-indigo-400" />
               <h3 className="font-semibold text-lg text-slate-900 dark:text-white">Log Timesheet Entry</h3>
             </div>
-            <button
+            <button type="button"
               onClick={onClose}
               className="p-1 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
-            >
+             aria-label="Close">
               <X className="w-5 h-5" />
             </button>
           </div>
@@ -106,7 +105,7 @@ export function TimesheetForm({
               </p>
               <button
                 onClick={onClose}
-                className="px-4 py-2 text-xs font-semibold bg-slate-800 text-slate-900 dark:text-white rounded-lg transition"
+                className="px-4 py-2 text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-white rounded-lg transition cursor-pointer"
               >
                 Close
               </button>

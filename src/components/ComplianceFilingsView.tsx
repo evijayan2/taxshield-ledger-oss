@@ -179,17 +179,19 @@ export function ComplianceFilingsView({
     let text = `=====================================================\n   ${task.title.toUpperCase()}\n=====================================================\n`;
     text += `Filing Entity : ${org.name}\nEmployer EIN  : ${org.ein}\nTax Period    : ${task.taxPeriodLabel}\nDue Date      : ${task.dueDate}\n-----------------------------------------------------\n\n`;
     Object.values(task.boxValues).forEach(box => { text += `${box.label.padEnd(46, ' ')} : ${box.value}\n`; });
+    const url = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8;' }));
     const link = document.createElement('a');
-    link.href = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8;' }));
+    link.href = url;
     link.download = `${task.formIdentifier}_${org.name.replace(/\s+/g, '_')}_Transmittal_Summary.txt`;
     link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   const handleQuickDownloadBundle = () => {
-    const w2s = calculateW2Summaries(org, employees, payStubs);
-    const w3 = calculateW3Summary(org, w2s);
+    const w2s = calculateW2Summaries(org, employees, yearPayStubs, activeTaxYear);
+    const w3 = calculateW3Summary(org, w2s, activeTaxYear);
     const bundleDoc = generateW2W3BundlePdf(org, w2s, w3);
-    downloadPdfDocument(bundleDoc, `Official_W2_W3_Bundle_${org.name.replace(/\s+/g, '_')}_2026.pdf`);
+    downloadPdfDocument(bundleDoc, `Official_W2_W3_Bundle_${org.name.replace(/\s+/g, '_')}_${activeTaxYear}.pdf`);
   };
 
   const handleDownloadForm941Pdf = () => {
@@ -217,16 +219,18 @@ export function ComplianceFilingsView({
       if (res.ok && data.success && data.content) {
         content = data.content;
       }
-    } catch {
-      // Fallback to client-side generation if offline
+    } catch (err) {
+      console.warn('EFW2 server generation unavailable, falling back to client-side builder:', err);
     }
     if (!content) {
       content = generateEfw2Batch(org, employees, yearPayStubs, activeTaxYear).content;
     }
+    const url = URL.createObjectURL(new Blob([content], { type: 'text/plain;charset=ascii;' }));
     const link = document.createElement('a');
-    link.href = URL.createObjectURL(new Blob([content], { type: 'text/plain;charset=ascii;' }));
+    link.href = url;
     link.download = `W2_SSA_EFW2_${activeTaxYear}_${org.name.replace(/\s+/g, '_')}.txt`;
     link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   const isFutureActiveYear = isFutureYear(activeTaxYear);
@@ -386,7 +390,7 @@ export function ComplianceFilingsView({
                   <div className="flex items-center gap-2">
                     <button
                       onClick={() => setShowW2W3Modal(true)}
-                      className="px-3.5 py-1.5 text-xs font-bold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-slate-900 dark:text-white transition flex items-center gap-1.5 cursor-pointer"
+                      className="px-3.5 py-1.5 text-xs font-bold rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white transition flex items-center gap-1.5 cursor-pointer"
                     >
                       <FileText className="w-3.5 h-3.5" />
                       <span>Preview W-2 / W-3 Forms</span>
@@ -409,7 +413,7 @@ export function ComplianceFilingsView({
                       <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
                       <span className="font-bold text-emerald-900 dark:text-emerald-200">Filing Completed & Remittance Recorded</span>
                     </div>
-                    <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-600 text-slate-900 uppercase tracking-wider">
+                    <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-700 text-white uppercase tracking-wider">
                       FILED
                     </span>
                   </div>

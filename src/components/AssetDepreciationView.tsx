@@ -86,7 +86,7 @@ export const AssetDepreciationView: React.FC<Props> = ({ company }) => {
 
           <button
             onClick={() => setIsAddDrawerOpen(true)}
-            className="flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-slate-900 dark:text-white bg-emerald-600 hover:bg-emerald-500 rounded-xl shadow-xs transition-all w-full sm:w-auto shrink-0 cursor-pointer"
+            className="flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-xl shadow-xs transition-all w-full sm:w-auto shrink-0 cursor-pointer"
           >
             <Plus className="w-4 h-4" />
             Add Capital Asset
@@ -212,7 +212,7 @@ export const AssetDepreciationView: React.FC<Props> = ({ company }) => {
       {/* Slide-Over Drawer for Adding New Asset */}
       {isAddDrawerOpen && (
         <div className="fixed inset-0 z-50 overflow-hidden">
-          <div className="absolute inset-0 bg-slate-900/60 backdrop-blur-sm" onClick={() => setIsAddDrawerOpen(false)} />
+          <div className="absolute inset-0 bg-slate-900/60 backdrop-blur-sm" onClick={() => setIsAddDrawerOpen(false)} aria-hidden="true" />
           <div className="fixed inset-y-0 right-0 max-w-lg w-full flex pl-0 sm:pl-10">
             <div className="w-full glass-panel bg-white/95 dark:bg-slate-900/95 border-l border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col justify-between">
               <div className="p-6 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
@@ -339,7 +339,7 @@ export const AssetDepreciationView: React.FC<Props> = ({ company }) => {
                   <button type="button" onClick={() => setIsAddDrawerOpen(false)} className="px-4 py-2 text-xs font-medium text-slate-600 dark:text-slate-300">
                     Cancel
                   </button>
-                  <button type="submit" className="px-5 py-2 text-xs font-semibold text-slate-900 dark:text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg shadow">
+                  <button type="submit" className="px-5 py-2 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg shadow">
                     Save Asset
                   </button>
                 </div>
@@ -352,7 +352,7 @@ export const AssetDepreciationView: React.FC<Props> = ({ company }) => {
       {/* Year-by-Year Depreciation Grid Slide-Over Drawer */}
       {selectedAssetSchedule && (
         <div className="fixed inset-0 z-50 overflow-hidden">
-          <div className="absolute inset-0 bg-slate-900/60 backdrop-blur-sm" onClick={() => setSelectedAssetSchedule(null)} />
+          <div className="absolute inset-0 bg-slate-900/60 backdrop-blur-sm" onClick={() => setSelectedAssetSchedule(null)} aria-hidden="true" />
           <div className="fixed inset-y-0 right-0 max-w-2xl w-full flex pl-0 sm:pl-10">
             <div className="w-full glass-panel bg-white/95 dark:bg-slate-900/95 border-l border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col justify-between p-6 space-y-4 animate-in slide-in-from-right duration-300">
               <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">

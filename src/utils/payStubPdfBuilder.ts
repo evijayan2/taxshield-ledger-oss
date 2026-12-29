@@ -59,7 +59,7 @@ function fitLabelLines(doc: jsPDF, text: string, maxWidth: number, maxLines: num
 }
 
 /**
- * Generates an official, PA & IRS compliant itemized Pay Stub PDF document.
+ * Generates an itemized Pay Stub PDF document aligned with PA & IRS documentation guidelines.
  * @param stub Pay stub details
  * @param employee Employee profile
  * @param org Organization profile
@@ -444,9 +444,8 @@ export function printPayStubPdf(
       iframe.contentWindow?.print();
     } catch (e) {
       // Fallback if browser blocks iframe print: open blob URL in window for print
-      const printWin = window.open(blobUrl, '_blank');
+      const printWin = window.open(blobUrl, '_blank', 'noopener,noreferrer');
       if (printWin) {
-        printWin.document.title = `${org.name || 'Pay Stub'} - ${employee.firstName} ${employee.lastName} (${stub.payDate})`;
         printWin.focus();
       }
     }

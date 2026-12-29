@@ -17,7 +17,6 @@ import {
   AlertCircle,
   X
 } from 'lucide-react';
-import confetti from 'canvas-confetti';
 import { Employee, Organization, PayrollRun, PayStub, MileageLog, TravelExpense, TimesheetEntry } from '../types';
 import { calculateGrossToNet, getRecordYear, isFutureYear, isFutureDateString } from '../utils/taxEngine';
 import { printPayStubPdf, savePayStubPdf } from '../utils/payStubPdfBuilder';
@@ -263,12 +262,6 @@ export function AssistedPayrollView({
 
     const createdRun = onCreatePayrollRun(runPayload, stubsToSave);
 
-    confetti({
-      particleCount: 80,
-      spread: 70,
-      origin: { y: 0.6 }
-    });
-
     setShowRunModal(false);
     setSelectedRunForConcierge(
       createdRun || {
@@ -280,7 +273,8 @@ export function AssistedPayrollView({
   };
 
   const copyAchInfo = (emp: Employee, amount: number, id: string) => {
-    const info = `Bank: ${emp.bankName || 'N/A'} | ${emp.accountType || 'CHECKING'} | Routing: ${emp.routingNumber || 'N/A'} | Account: ${emp.accountNumber || 'N/A'} | Net: $${amount.toFixed(2)}`;
+    const maskedAcct = emp.bankAccountMasked || (emp.accountNumber ? `••••${emp.accountNumber.slice(-4)}` : 'Not on file');
+    const info = `Bank: ${emp.bankName || 'N/A'} | ${emp.accountType || 'CHECKING'} | Account: ${maskedAcct} | Net: $${amount.toFixed(2)} (use NACHA/Mercury for full ACH dispatch)`;
     navigator.clipboard.writeText(info);
     setCopiedAchId(id);
     setTimeout(() => setCopiedAchId(null), 2000);
@@ -496,12 +490,13 @@ export function AssistedPayrollView({
                             </span>
                           ) : (
                             <button
+                              disabled={!refInputs[stub.id]?.trim()}
                               onClick={() => {
-                                const ref = refInputs[stub.id] || `ACH-${Math.floor(Math.random() * 899999 + 100000)}`;
+                                const ref = refInputs[stub.id]?.trim();
+                                if (!ref) return;
                                 onUpdateStubDisbursement(stub.id, ref);
-                                confetti({ particleCount: 40, spread: 60 });
                               }}
-                              className="px-2.5 py-1 text-[11px] font-semibold rounded bg-emerald-600 hover:bg-emerald-700 text-white transition cursor-pointer shadow-xs"
+                              className="px-2.5 py-1 text-[11px] font-semibold rounded bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed text-white transition cursor-pointer shadow-xs"
                             >
                               Mark Paid
                             </button>
@@ -571,15 +566,15 @@ export function AssistedPayrollView({
 
                     <div className="grid grid-cols-3 gap-2 text-center text-[11px] py-1 bg-slate-100/40 dark:bg-slate-900/30 rounded-lg">
                       <div>
-                        <span className="text-slate-400 block text-[9px] uppercase">Gross</span>
+                        <span className="text-slate-400 block text-[11px] uppercase">Gross</span>
                         <span className="font-mono font-medium text-slate-800 dark:text-slate-200">${stub.grossEarnings.toFixed(2)}</span>
                       </div>
                       <div>
-                        <span className="text-slate-400 block text-[9px] uppercase">Taxes</span>
+                        <span className="text-slate-400 block text-[11px] uppercase">Taxes</span>
                         <span className="font-mono font-medium text-rose-600 dark:text-rose-400">-${stub.totalEmployeeTaxes.toFixed(2)}</span>
                       </div>
                       <div>
-                        <span className="text-slate-400 block text-[9px] uppercase">Reimb.</span>
+                        <span className="text-slate-400 block text-[11px] uppercase">Reimb.</span>
                         <span className="font-mono font-medium text-emerald-600 dark:text-emerald-400">+${stub.totalReimbursements.toFixed(2)}</span>
                       </div>
                     </div>
@@ -603,12 +598,13 @@ export function AssistedPayrollView({
                           />
                           <button
                             type="button"
+                            disabled={!refInputs[stub.id]?.trim()}
                             onClick={() => {
-                              const ref = refInputs[stub.id] || `ACH-${Math.floor(Math.random() * 899999 + 100000)}`;
+                              const ref = refInputs[stub.id]?.trim();
+                              if (!ref) return;
                               onUpdateStubDisbursement(stub.id, ref);
-                              confetti({ particleCount: 40, spread: 60 });
                             }}
-                            className="px-4 py-2 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white transition cursor-pointer shadow-xs min-h-[40px] shrink-0"
+                            className="px-4 py-2 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed text-white transition cursor-pointer shadow-xs min-h-[40px] shrink-0"
                           >
                             Mark Paid
                           </button>
@@ -719,9 +715,8 @@ export function AssistedPayrollView({
       {/* Modal: Run Pay Period */}
       {showRunModal && (
         <div className="fixed inset-0 z-50 overflow-hidden">
-          <div
-            className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm transition-opacity animate-in fade-in duration-300"
-            onClick={() => setShowRunModal(false)}
+          <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm transition-opacity animate-in fade-in duration-300"
+            onClick={() => setShowRunModal(false)} aria-hidden="true"
           />
           <div className="fixed inset-y-0 right-0 max-w-2xl w-full flex">
             <div className="w-full bg-white dark:bg-slate-900 border-l border-slate-200 dark:border-slate-800 shadow-2xl overflow-y-auto flex flex-col h-full animate-in slide-in-from-right duration-300 p-6 space-y-5 text-xs">
@@ -944,17 +939,17 @@ export function AssistedPayrollView({
                   Auto-fill from Approved Timesheets
                 </button>
               </div>
-              <div className="border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden bg-slate-50 dark:bg-slate-950">
-                <table className="w-full text-left text-xs">
-                  <thead className="bg-slate-100 dark:bg-slate-900 text-slate-600 dark:text-slate-400 uppercase text-[10px]">
+              <div className="border border-slate-200 dark:border-slate-800 rounded-lg overflow-x-auto bg-slate-50 dark:bg-slate-950">
+                <table className="w-full min-w-[680px] text-left text-xs">
+                  <thead className="bg-slate-100 dark:bg-slate-900 text-slate-600 dark:text-slate-400 uppercase text-[11px]">
                     <tr>
                       <th className="p-2.5">Staff</th>
                       <th className="p-2.5 text-center">Regular Hrs</th>
                       <th className="p-2.5 text-center">OT Hrs</th>
                       <th className="p-2.5 text-right">Gross</th>
-                      <th className="p-2.5 text-right">PA 3.07% + Fed</th>
+                      <th className="p-2.5 text-right">State + Fed Tax</th>
                       <th className="p-2.5 text-right">Reimbursements</th>
-                      <th className="p-2.5 text-right font-bold text-emerald-600 dark:text-emerald-400">Net Pay</th>
+                      <th className="p-2.5 text-right font-bold text-emerald-700 dark:text-emerald-400">Net Pay</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
@@ -966,12 +961,12 @@ export function AssistedPayrollView({
                             ${sp.employee.payRate}/hr • PSD: {sp.employee.paPsdCode} • W-4: {sp.employee.w4FilingStatus ? sp.employee.w4FilingStatus.replace(/_/g, ' ') : 'SINGLE'}
                             {sp.employee.w4ExtraWithholding ? ` (+$${sp.employee.w4ExtraWithholding}/pay)` : ''}
                             {sp.isFicaExempt && (
-                              <span className="ml-1.5 text-[9px] px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-400 font-semibold border border-emerald-200 dark:border-emerald-800 inline-block">
+                              <span className="ml-1.5 text-[11px] px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-400 font-semibold border border-emerald-200 dark:border-emerald-800 inline-block">
                                 FICA & UC Exempt (Child &lt; 18)
                               </span>
                             )}
                             {sp.hoursWorked === 0 && sp.overtimeHours === 0 && sp.grossEarnings === 0 && sp.totalReimbursements === 0 && (
-                              <span className="ml-1.5 text-[9px] px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 font-medium border border-slate-200 dark:border-slate-700 inline-block">
+                              <span className="ml-1.5 text-[11px] px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 font-medium border border-slate-200 dark:border-slate-700 inline-block">
                                 Excluded (0 hrs / $0)
                               </span>
                             )}
@@ -1058,7 +1053,7 @@ export function AssistedPayrollView({
               <button
                 type="button"
                 onClick={handleExecuteRun}
-                className="px-5 py-2 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-slate-900 dark:text-white transition cursor-pointer shadow-md shadow-emerald-700/20"
+                className="px-5 py-2 text-xs font-semibold rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white transition cursor-pointer shadow-md shadow-emerald-700/20"
               >
                 Lock & Generate Pay Stubs
               </button>

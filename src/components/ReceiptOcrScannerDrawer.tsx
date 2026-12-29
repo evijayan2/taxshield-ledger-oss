@@ -1,4 +1,5 @@
 import React, { useState, useRef } from 'react';
+import { useDialogA11y } from './SlideOverDrawer';
 import { 
   X, 
   Upload, 
@@ -60,6 +61,7 @@ export const ReceiptOcrScannerDrawer: React.FC<Props> = ({
   const [description, setDescription] = useState('');
   const [isDeductible, setIsDeductible] = useState(true);
 
+  const dialogPanelRef = useDialogA11y({ isOpen: isOpen, onClose });
   if (!isOpen) return null;
 
   const isFutureActiveYear = isFutureYear(activeTaxYear);
@@ -68,7 +70,7 @@ export const ReceiptOcrScannerDrawer: React.FC<Props> = ({
   const populateFieldsFromResult = (result: ExtractedReceiptResult) => {
     setScanResult(result);
     setPayee(result.vendor.value || '');
-    setExpenseDate(result.date.value || `${activeTaxYear}-01-15`);
+    setExpenseDate(result.date.value || '');
     setAmount(result.totalAmount.value !== null ? String(result.totalAmount.value) : '');
     const detectedCat = (result.suggestedCategory.value || 'OFFICE_SUPPLIES') as GeneralExpenseCategory;
     setCategory(detectedCat);
@@ -91,7 +93,13 @@ export const ReceiptOcrScannerDrawer: React.FC<Props> = ({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ rawText: textToScan, fileName: fName, fileUrl: fileDataUri }),
-      }).catch(() => {});
+      })
+        .then((r) => {
+          if (!r.ok) console.warn('Background receipt scan sync returned HTTP', r.status);
+        })
+        .catch((err) => {
+          console.warn('Background receipt scan sync failed:', err);
+        });
     } catch (err: any) {
       console.warn('Receipt extraction error:', err);
       setError('Could not automatically parse receipt fields. Please review and fill in manually.');
@@ -112,13 +120,13 @@ export const ReceiptOcrScannerDrawer: React.FC<Props> = ({
         setIsScanning(true);
         setError(null);
         setOcrStatus('Starting OCR engine...');
+        let worker: Awaited<ReturnType<typeof import('tesseract.js')['createWorker']>> | null = null;
         try {
           const { createWorker } = await import('tesseract.js');
-          const worker = await createWorker('eng');
+          worker = await createWorker('eng');
           setOcrStatus('Recognizing receipt text...');
           const ret = await worker.recognize(fileDataUri);
           const extractedText = ret.data.text;
-          await worker.terminate();
 
           if (!extractedText || !extractedText.trim()) {
             throw new Error('No legible text detected on this image.');
@@ -142,8 +150,8 @@ export const ReceiptOcrScannerDrawer: React.FC<Props> = ({
                 return;
               }
             }
-          } catch {
-            // ignore
+          } catch (serverErr) {
+            console.warn('Server OCR fallback failed:', serverErr);
           }
 
           setError('OCR could not detect all fields automatically. Please verify or fill in the details below.');
@@ -151,7 +159,7 @@ export const ReceiptOcrScannerDrawer: React.FC<Props> = ({
             scanId: `scan_${Date.now()}`,
             status: 'unconfirmed',
             vendor: { value: '', confidence: 'low' },
-            date: { value: `${activeTaxYear}-01-15`, confidence: 'low' },
+            date: { value: '', confidence: 'low' },
             totalAmount: { value: null, confidence: 'low' },
             suggestedCategory: { value: 'OFFICE_SUPPLIES', confidence: 'low' },
             suggestedScheduleCLine: { value: 'Line 18 - Office Expense', confidence: 'low' },
@@ -160,6 +168,9 @@ export const ReceiptOcrScannerDrawer: React.FC<Props> = ({
             createdAt: new Date().toISOString(),
           });
         } finally {
+          if (worker) {
+            await worker.terminate().catch((termErr) => console.warn('Worker terminate error:', termErr));
+          }
           setIsScanning(false);
           setOcrStatus('');
         }
@@ -200,8 +211,8 @@ export const ReceiptOcrScannerDrawer: React.FC<Props> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 overflow-hidden">
-      <div className="absolute inset-0 bg-slate-900/60 backdrop-blur-sm transition-opacity" onClick={onClose} />
+    <div ref={dialogPanelRef} tabIndex={-1} className="fixed inset-0 z-50 overflow-hidden" role="dialog" aria-modal="true" aria-label="Receipt OCR Scanner">
+      <div className="absolute inset-0 bg-slate-900/60 backdrop-blur-sm transition-opacity" onClick={onClose} aria-hidden="true" />
       <div className="fixed inset-y-0 right-0 max-w-2xl w-full flex pl-0 sm:pl-10">
         <div className="w-full glass-panel bg-white/95 dark:bg-slate-900/95 border-l border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col justify-between overflow-y-auto animate-in slide-in-from-right duration-300">
           {/* Header */}
@@ -221,7 +232,7 @@ export const ReceiptOcrScannerDrawer: React.FC<Props> = ({
                 Scan Receipt & Match Schedule C
               </h2>
             </div>
-            <button onClick={onClose} className="p-2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded-lg cursor-pointer">
+            <button type="button" onClick={onClose} className="p-2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded-lg cursor-pointer" aria-label="Close">
               <X className="w-5 h-5" />
             </button>
           </div>

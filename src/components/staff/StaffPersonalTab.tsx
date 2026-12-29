@@ -201,7 +201,7 @@ export function StaffPersonalTab({
       {/* Full SSN (Encrypted at rest for SSA EFW2 / W-2) */}
       <div>
         <label className="block text-slate-600 dark:text-slate-400 font-medium mb-1">
-          Full SSN (Optional — AES-256 Encrypted for W-2 / SSA EFW2)
+          Full SSN (Required for electronic tax filing — AES-256 Encrypted)
         </label>
         <input
           type="password"

@@ -57,7 +57,7 @@ export const HomeOfficeView: React.FC<Props> = ({ company }) => {
               onClick={() => setExpense({ ...expense, calculationMethod: 'SIMPLIFIED' })}
               className={`flex-1 sm:flex-initial px-3.5 sm:px-4 py-2 text-xs font-bold rounded-lg transition-all text-center cursor-pointer ${
                 expense.calculationMethod === 'SIMPLIFIED'
-                  ? 'bg-emerald-600 text-slate-900 dark:text-white shadow-md shadow-emerald-700/20'
+                  ? 'bg-emerald-700 text-white shadow-md shadow-emerald-700/20'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
@@ -67,7 +67,7 @@ export const HomeOfficeView: React.FC<Props> = ({ company }) => {
               onClick={() => setExpense({ ...expense, calculationMethod: 'ACTUAL' })}
               className={`flex-1 sm:flex-initial px-3.5 sm:px-4 py-2 text-xs font-bold rounded-lg transition-all text-center cursor-pointer ${
                 expense.calculationMethod === 'ACTUAL'
-                  ? 'bg-emerald-600 text-slate-900 dark:text-white shadow-md shadow-emerald-700/20'
+                  ? 'bg-emerald-700 text-white shadow-md shadow-emerald-700/20'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
               }`}
             >

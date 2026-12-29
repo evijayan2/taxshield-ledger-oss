@@ -1,15 +1,19 @@
 import { AllAppData, GeneralExpense, MileageLog, PayStub } from '../../types';
 
 /**
- * Format string field safely for CSV export.
+ * Format string field safely for CSV export (RFC-4180 quoting + formula-injection neutralization).
  *
  * @param val - Raw value to sanitize
  * @returns Escaped CSV field
  */
-function escapeCsv(val: unknown): string {
+export function escapeCsv(val: unknown): string {
   if (val === null || val === undefined) return '""';
-  const str = String(val).replace(/"/g, '""');
-  return `"${str}"`;
+  let str = String(val);
+  // Neutralize spreadsheet formula prefixes (=, +, -, @, tab, CR) except pure numeric values
+  if (/^[=+\-@\t\r]/.test(str) && !/^-[0-9]+(\.[0-9]+)?$/.test(str)) {
+    str = `'${str}`;
+  }
+  return `"${str.replace(/"/g, '""')}"`;
 }
 
 /**
@@ -101,4 +105,5 @@ export function downloadFile(content: string, filename: string, mimeType: string
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }

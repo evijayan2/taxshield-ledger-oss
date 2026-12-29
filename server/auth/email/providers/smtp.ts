@@ -1,6 +1,15 @@
 import nodemailer from 'nodemailer';
 import { EmailProvider, SendEmailParams } from '../types.js';
 
+function escapeHtml(value: string): string {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 export class SmtpEmailProvider implements EmailProvider {
   name = 'smtp';
   private transporter: nodemailer.Transporter;
@@ -29,7 +38,7 @@ export class SmtpEmailProvider implements EmailProvider {
       to: params.to,
       subject: params.subject,
       text: params.textBody,
-      html: params.htmlBody || `<p>${params.textBody.replace(/\n/g, '<br/>')}</p>`,
+      html: params.htmlBody || `<p>${escapeHtml(params.textBody).replace(/\n/g, '<br/>')}</p>`,
     });
   }
 }

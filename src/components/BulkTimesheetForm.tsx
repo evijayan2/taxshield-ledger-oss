@@ -90,9 +90,8 @@ export function BulkTimesheetForm({
   return (
     <div className="fixed inset-0 z-50 overflow-hidden">
       {/* Dark backdrop blur */}
-      <div
-        className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm transition-opacity animate-in fade-in duration-300"
-        onClick={onClose}
+      <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm transition-opacity animate-in fade-in duration-300"
+        onClick={onClose} aria-hidden="true"
       />
 
       {/* Slide-over Drawer Panel */}
@@ -105,10 +104,10 @@ export function BulkTimesheetForm({
               Bulk Log Timesheet Range
             </h3>
           </div>
-          <button
+          <button type="button"
             onClick={onClose}
             className="p-1 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
-          >
+           aria-label="Close">
             <X className="w-5 h-5" />
           </button>
         </div>
@@ -121,7 +120,7 @@ export function BulkTimesheetForm({
             </p>
             <button
               onClick={onClose}
-              className="px-4 py-2 text-xs font-semibold bg-slate-800 text-slate-900 dark:text-white rounded-lg"
+              className="px-4 py-2 text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-white rounded-lg cursor-pointer"
             >
               Close
             </button>
@@ -292,7 +291,7 @@ export function BulkTimesheetForm({
                 className={`px-4 py-2 font-semibold rounded-lg shadow-lg transition ${
                   generatedEntries.length === 0 || isFutureRange
                     ? 'bg-slate-300 dark:bg-slate-800 text-slate-500 cursor-not-allowed opacity-60'
-                    : 'bg-indigo-600 hover:bg-indigo-500 text-slate-900 dark:text-white shadow-indigo-600/30 cursor-pointer'
+                    : 'bg-indigo-600 hover:bg-indigo-700 text-white shadow-indigo-600/30 cursor-pointer'
                 }`}
               >
                 Generate {generatedEntries.length} Timesheets

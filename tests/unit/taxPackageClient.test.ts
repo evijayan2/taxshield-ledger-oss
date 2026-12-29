@@ -32,6 +32,8 @@ describe('Tax Package Client & Ingestion Service (OSS Profile)', () => {
 
       vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
         ok: true,
+        headers: { get: () => 'application/json' },
+        text: async () => JSON.stringify({ packages: mockCatalog }),
         json: async () => ({ packages: mockCatalog }),
       } as any);
 
@@ -67,6 +69,7 @@ describe('Tax Package Client & Ingestion Service (OSS Profile)', () => {
 
       vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
         ok: true,
+        headers: { get: () => 'application/json' },
         text: async () => JSON.stringify(fullPkg),
       } as any);
 
@@ -83,6 +86,7 @@ describe('Tax Package Client & Ingestion Service (OSS Profile)', () => {
 
       vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
         ok: true,
+        headers: { get: () => 'application/json' },
         text: async () => JSON.stringify(invalidPkg),
       } as any);
 
@@ -123,6 +127,8 @@ describe('Tax Package Client & Ingestion Service (OSS Profile)', () => {
     it('manually triggers package synchronization report', async () => {
       vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
         ok: true,
+        headers: { get: () => 'application/json' },
+        text: async () => JSON.stringify({ packages: [] }),
         json: async () => ({ packages: [] }),
       } as any);
 

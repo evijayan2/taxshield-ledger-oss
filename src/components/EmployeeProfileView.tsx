@@ -33,23 +33,27 @@ export function EmployeeProfileView({
     employee ? `${employee.firstName} ${employee.lastName}` : user?.email?.split('@')[0] || 'Employee'
   );
   const [email, setEmail] = useState(employee?.email || user?.email || '');
-  const [phone, setPhone] = useState(employee?.phone || '(555) 234-5678');
+  const [phone, setPhone] = useState(employee?.phone || '');
   
   // Residence Address
-  const [street, setStreet] = useState(employee?.streetAddress || '123 Market St');
-  const [city, setCity] = useState(employee?.city || 'Philadelphia');
+  const [street, setStreet] = useState(employee?.streetAddress || '');
+  const [city, setCity] = useState(employee?.city || '');
   const [stateCode, setStateCode] = useState(employee?.state || 'PA');
-  const [zip, setZip] = useState(employee?.zip || '19106');
+  const [zip, setZip] = useState(employee?.zip || '');
 
   // Tax Withholding (W-4)
   const [filingStatus, setFilingStatus] = useState(employee?.taxFilingStatus || 'SINGLE');
   const [dependentsAmount, setDependentsAmount] = useState(employee?.w4DependentsAmount ? String(employee.w4DependentsAmount) : '0');
   const [extraWithholding, setExtraWithholding] = useState(employee?.w4ExtraWithholding ? String(employee.w4ExtraWithholding) : '0');
 
-  // Direct Deposit ACH
-  const [bankName, setBankName] = useState(employee?.bankName || 'PNC Bank, N.A.');
-  const [routingNumber, setRoutingNumber] = useState(employee?.routingNumber || '031000053');
-  const [accountNumber, setAccountNumber] = useState(employee?.accountNumber ? `••••${employee.accountNumber.slice(-4)}` : '••••4321');
+  // Direct Deposit ACH (masked — never hardcode routing or account numbers)
+  const [bankName, setBankName] = useState(employee?.bankName || '');
+  const [routingNumber, setRoutingNumber] = useState(
+    employee?.routingNumber && !employee.routingNumber.includes('•') ? '' : ''
+  );
+  const [accountNumber] = useState(
+    employee?.bankAccountMasked || (employee?.accountNumber ? `••••${employee.accountNumber.slice(-4)}` : '')
+  );
 
   const [savedSuccess, setSavedSuccess] = useState(false);
 
@@ -57,7 +61,7 @@ export function EmployeeProfileView({
     e.preventDefault();
     if (onSaveProfile) {
       const parts = fullName.split(' ');
-      onSaveProfile({
+      const payload: Record<string, unknown> = {
         firstName: parts[0] || fullName,
         lastName: parts.slice(1).join(' ') || '',
         email,
@@ -70,8 +74,11 @@ export function EmployeeProfileView({
         w4DependentsAmount: parseFloat(dependentsAmount) || 0,
         w4ExtraWithholding: parseFloat(extraWithholding) || 0,
         bankName,
-        routingNumber,
-      });
+      };
+      if (routingNumber.trim() && !routingNumber.includes('•')) {
+        payload.routingNumber = routingNumber.trim();
+      }
+      onSaveProfile(payload);
     }
 
     setSavedSuccess(true);
@@ -307,7 +314,7 @@ export function EmployeeProfileView({
                 <input
                   type="text"
                   value={accountNumber}
-                  onChange={(e) => setAccountNumber(e.target.value)}
+                  readOnly
                   disabled={isReadOnly}
                   className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 font-mono text-slate-900 dark:text-white font-medium focus:outline-none focus:border-indigo-500 disabled:opacity-60"
                 />
@@ -321,7 +328,7 @@ export function EmployeeProfileView({
           <div className="flex justify-end p-4 rounded-2xl bg-white dark:bg-slate-900/80 border border-slate-200 dark:border-slate-800">
             <button
               type="submit"
-              className="w-full sm:w-auto justify-center flex items-center gap-2 px-6 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-slate-900 dark:text-white font-bold text-xs rounded-xl shadow-lg shadow-indigo-600/30 cursor-pointer transition-all"
+              className="w-full sm:w-auto justify-center flex items-center gap-2 px-6 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs rounded-xl shadow-lg shadow-indigo-600/30 cursor-pointer transition-all"
             >
               <Save className="w-4 h-4" />
               <span>Save Profile & Direct Deposit</span>

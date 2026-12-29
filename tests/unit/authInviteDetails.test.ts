@@ -112,6 +112,8 @@ describe('Employee Invitation Details & Multi-Company Invitation Flow', () => {
       data: {
         userId: newEmpUserId,
         tokenHash: hashToken(validNewEmpRawToken),
+        purpose: 'INVITE',
+        companyId: companyAId,
         expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
       },
     });
@@ -122,6 +124,8 @@ describe('Employee Invitation Details & Multi-Company Invitation Flow', () => {
       data: {
         userId: newEmpUserId,
         tokenHash: hashToken(expiredRawToken),
+        purpose: 'INVITE',
+        companyId: companyAId,
         expiresAt: new Date(Date.now() - 1000), // in the past
       },
     });
@@ -132,6 +136,8 @@ describe('Employee Invitation Details & Multi-Company Invitation Flow', () => {
       data: {
         userId: newEmpUserId,
         tokenHash: hashToken(alreadyUsedRawToken),
+        purpose: 'INVITE',
+        companyId: companyAId,
         expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
         usedAt: new Date(),
       },
@@ -176,6 +182,8 @@ describe('Employee Invitation Details & Multi-Company Invitation Flow', () => {
       data: {
         userId: existingUserId,
         tokenHash: hashToken(companyBInviteRawToken),
+        purpose: 'INVITE',
+        companyId: companyBId,
         expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
       },
     });

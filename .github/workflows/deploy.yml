@@ -49,8 +49,8 @@ jobs:
 
       - name: Install Dependencies
         run: |
-          (cd ../shared-core && pnpm install --no-frozen-lockfile && pnpm exec prisma generate)
-          pnpm install --no-frozen-lockfile
+          (cd ../shared-core && pnpm install --frozen-lockfile && pnpm exec prisma generate)
+          pnpm install --frozen-lockfile
           pnpm exec prisma generate
 
       - name: Setup Database Schema
@@ -92,8 +92,8 @@ jobs:
 
       - name: Install Dependencies
         run: |
-          (cd ../shared-core && pnpm install --no-frozen-lockfile && pnpm exec prisma generate)
-          pnpm install --no-frozen-lockfile
+          (cd ../shared-core && pnpm install --frozen-lockfile && pnpm exec prisma generate)
+          pnpm install --frozen-lockfile
           pnpm exec prisma generate
 
       - name: Apply Database Migrations to Production
@@ -131,7 +131,7 @@ jobs:
           fi
 
       - name: Install Vercel CLI
-        run: pnpm add -g vercel@latest
+        run: pnpm add -g vercel@41
 
       - name: Pull Vercel Environment Information
         run: vercel pull --yes --environment=production --token=${{ secrets.VERCEL_TOKEN }}

@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 const fs = require('fs');
 const path = require('path');
-const { execSync } = require('child_process');
+const { execFileSync } = require('child_process');
+
+const SAFE_GIT_REF = /^[A-Za-z0-9._\/-]+$/;
 
 /**
  * Resolves the branch name to clone from options or CI/Vercel environment variables.
@@ -34,11 +36,15 @@ function resolveTargetBranch(options = {}) {
  * @param {(p: string) => boolean} fileExists
  * @returns {string | null}
  */
-function cloneIntoTarget(targetDir, repoUrl, branch, runCommand, fileExists) {
+function cloneIntoTarget(targetDir, repoUrl, branch, runCommand, fileExists, useSafeExecFile) {
   const indexFile = path.join(targetDir, 'src/index.ts');
-  if (branch) {
+  if (branch && SAFE_GIT_REF.test(branch) && !branch.startsWith('-')) {
     try {
-      runCommand(`git clone --depth 1 --branch "${branch}" ${repoUrl} "${targetDir}"`);
+      if (useSafeExecFile) {
+        execFileSync('git', ['clone', '--depth', '1', '--branch', branch, repoUrl, targetDir], { stdio: 'inherit' });
+      } else {
+        runCommand(`git clone --depth 1 --branch "${branch}" ${repoUrl} "${targetDir}"`);
+      }
       if (fileExists(indexFile)) {
         return targetDir;
       }
@@ -47,7 +53,11 @@ function cloneIntoTarget(targetDir, repoUrl, branch, runCommand, fileExists) {
     }
   }
   try {
-    runCommand(`git clone --depth 1 ${repoUrl} "${targetDir}"`);
+    if (useSafeExecFile) {
+      execFileSync('git', ['clone', '--depth', '1', repoUrl, targetDir], { stdio: 'inherit' });
+    } else {
+      runCommand(`git clone --depth 1 ${repoUrl} "${targetDir}"`);
+    }
     return fileExists(indexFile) ? targetDir : null;
   } catch {
     return null;
@@ -75,7 +85,8 @@ function ensureSharedCore(options = {}) {
   const repoUrl = options.repoUrl || 'https://github.com/evijayan2/taxshield-ledger-core.git';
   const branch = resolveTargetBranch(options);
   const fileExists = options.fileExists || ((filePath) => fs.existsSync(filePath));
-  const runCommand = options.runCommand || ((cmd) => execSync(cmd, { stdio: 'inherit' }));
+  const useSafeExecFile = !options.runCommand;
+  const runCommand = options.runCommand || (() => {});
   const symlinkSync = options.symlinkSync || ((target, p, type) => fs.symlinkSync(target, p, type));
 
   if (fileExists(path.join(parentSharedCore, 'src/index.ts'))) {
@@ -86,8 +97,8 @@ function ensureSharedCore(options = {}) {
   }
 
   const clonedTo =
-    cloneIntoTarget(parentSharedCore, repoUrl, branch, runCommand, fileExists) ||
-    cloneIntoTarget(localSharedCore, repoUrl, branch, runCommand, fileExists);
+    cloneIntoTarget(parentSharedCore, repoUrl, branch, runCommand, fileExists, useSafeExecFile) ||
+    cloneIntoTarget(localSharedCore, repoUrl, branch, runCommand, fileExists, useSafeExecFile);
 
   if (!clonedTo) {
     throw new Error(`Unable to clone shared-core from ${repoUrl}`);

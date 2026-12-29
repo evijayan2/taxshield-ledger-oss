@@ -1,4 +1,5 @@
 import React from 'react';
+import { useDialogA11y } from './SlideOverDrawer';
 import { AlertCircle, X } from 'lucide-react';
 import type { TaxRuleAdminItem } from './TaxRuleAdminView';
 
@@ -34,13 +35,13 @@ export const ProposeRuleVersionDrawer: React.FC<ProposeRuleVersionDrawerProps> =
   error,
   onDismissError,
 }) => {
+  const dialogPanelRef = useDialogA11y({ isOpen: isOpen, onClose });
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 overflow-hidden">
-      <div
-        className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm transition-opacity animate-in fade-in duration-300"
-        onClick={onClose}
+    <div ref={dialogPanelRef} tabIndex={-1} className="fixed inset-0 z-50 overflow-hidden" role="dialog" aria-modal="true" aria-label="Propose Tax Rule Version">
+      <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm transition-opacity animate-in fade-in duration-300"
+        onClick={onClose} aria-hidden="true"
       />
       <div className="fixed inset-y-0 right-0 max-w-lg w-full flex pl-0 sm:pl-10">
         <div className="w-full bg-white dark:bg-slate-900 border-l border-slate-200 dark:border-slate-800 shadow-2xl overflow-y-auto flex flex-col h-full animate-in slide-in-from-right duration-300 p-4 sm:p-6 space-y-4">
@@ -50,7 +51,7 @@ export const ProposeRuleVersionDrawer: React.FC<ProposeRuleVersionDrawerProps> =
               type="button"
               onClick={onClose}
               className="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 rounded-lg cursor-pointer"
-            >
+             aria-label="Close">
               <X className="w-5 h-5" />
             </button>
           </div>
@@ -66,7 +67,7 @@ export const ProposeRuleVersionDrawer: React.FC<ProposeRuleVersionDrawerProps> =
                   type="button"
                   onClick={onDismissError}
                   className="p-1 text-rose-500 hover:text-rose-700 dark:hover:text-rose-200 cursor-pointer"
-                >
+                 aria-label="Close">
                   <X className="w-3.5 h-3.5" />
                 </button>
               )}

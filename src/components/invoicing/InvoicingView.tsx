@@ -323,9 +323,8 @@ export function InvoicingView({
       {invoiceToDelete && (
         <div className="fixed inset-0 z-50 overflow-hidden">
           {/* Backdrop */}
-          <div
-            className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-300"
-            onClick={() => setInvoiceToDelete(null)}
+          <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-300"
+            onClick={() => setInvoiceToDelete(null)} aria-hidden="true"
           />
 
           {/* Slide-Over Drawer Panel */}

@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { useDialogA11y } from './SlideOverDrawer';
 import { X, ShieldCheck, AlertCircle, CheckCircle2, History, Building2, Save, FileText } from 'lucide-react';
 import { getStatutorySutaRule, validateSutaRateBounds, formatRatePercent } from 'taxshield-ledger-core';
 
@@ -141,10 +142,11 @@ export const SutaSettingsDrawer: React.FC<SutaSettingsDrawerProps> = ({
     }
   };
 
+  const dialogPanelRef = useDialogA11y({ isOpen: isOpen, onClose });
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 overflow-hidden bg-slate-900/60 backdrop-blur-sm flex justify-end transition-opacity animate-in fade-in duration-200">
+    <div ref={dialogPanelRef} tabIndex={-1} className="fixed inset-0 z-50 overflow-hidden bg-slate-900/60 backdrop-blur-sm flex justify-end transition-opacity animate-in fade-in duration-200" role="dialog" aria-modal="true" aria-label="SUTA Experience Ratings">
       <div className="relative w-full max-w-2xl bg-white dark:bg-slate-900 text-slate-900 dark:text-white border-l border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col h-full overflow-hidden slide-in-from-right duration-300">
         <div className="p-5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between bg-slate-50/70 dark:bg-slate-950/40">
           <div className="space-y-1">
@@ -158,7 +160,7 @@ export const SutaSettingsDrawer: React.FC<SutaSettingsDrawerProps> = ({
               Manage state unemployment contribution rates, DOL notices, and accounts.
             </p>
           </div>
-          <button onClick={onClose} className="p-2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer">
+          <button type="button" onClick={onClose} className="p-2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer" aria-label="Close">
             <X className="w-5 h-5" />
           </button>
         </div>

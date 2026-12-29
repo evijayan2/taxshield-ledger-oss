@@ -39,6 +39,11 @@ export function useAppState() {
     try {
       const status = await getPostgresStatus();
       setDbStatus(status);
+      if (status.sessionExpired) {
+        // An expired session is not a database outage. Keep the app usable and let the auth flow re-prompt.
+        setDbError(null);
+        return;
+      }
       if (status.connected) {
         setDbError(null);
         const serverData = await fetchServerAppData();

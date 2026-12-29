@@ -61,6 +61,7 @@ describe('Mercury Service', () => {
     const result = await disburseMercuryTaxPayment('test', 'SANDBOX', {
       accountId: 'acc_123',
       amount: 450.00,
+      idempotencyKey: 'tl_test_sandbox_demo_45000',
       paymentMethod: 'ach',
       txpAddenda: 'TXP*123456789*01101*260331*45000*M*~',
     });
@@ -84,6 +85,7 @@ describe('Mercury Service', () => {
     const result = await disburseMercuryTaxPayment('secret-token:api-sandbox:valid_key', 'SANDBOX', {
       accountId: 'acc_123',
       amount: 13.00,
+      idempotencyKey: 'tl_test_sandbox_ach_1300',
       recipientName: 'PA Department of Revenue',
       recipientRoutingNumber: '021000021',
       recipientAccountNumber: '987654321',

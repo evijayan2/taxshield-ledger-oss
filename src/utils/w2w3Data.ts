@@ -70,10 +70,9 @@ export function formatCurrency(amount: number): string {
  */
 export function formatMaskedSsn(ssnLastFour: string): string {
   if (!ssnLastFour) return 'XXX-XX-0000';
-  if (ssnLastFour.length === 9 && !ssnLastFour.includes('-')) {
-    return `${ssnLastFour.slice(0, 3)}-${ssnLastFour.slice(3, 5)}-${ssnLastFour.slice(5)}`;
-  }
-  return `XXX-XX-${ssnLastFour.padStart(4, '0')}`;
+  const digits = ssnLastFour.replace(/\D/g, '');
+  if (!digits) return 'XXX-XX-0000';
+  return `XXX-XX-${digits.slice(-4).padStart(4, '0')}`;
 }
 
 /**
@@ -90,7 +89,16 @@ export function calculateEmployeeW2(
   org: Organization,
   year: number = new Date().getFullYear()
 ): W2EmployeeSummary {
-  const empStubs = payStubs.filter(s => s.employeeId === employee.id);
+  const yearPrefix = `${year}-`;
+  const empStubs = payStubs.filter(s => {
+    if (s.employeeId !== employee.id) return false;
+    const dateRef = s.payDate || s.periodEnd || s.periodStart || '';
+    // If payStub carries a date string, include only matching tax year
+    if (/^\d{4}-/.test(dateRef)) {
+      return dateRef.startsWith(yearPrefix);
+    }
+    return true;
+  });
 
   let gross = empStubs.reduce((sum, s) => sum + (s.grossEarnings || 0), 0);
   let fedTax = empStubs.reduce((sum, s) => sum + (s.federalIncomeTax || 0), 0);

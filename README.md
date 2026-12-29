@@ -109,6 +109,15 @@ The application will start on `http://localhost:3000` (or the next available por
 
 ## Testing & Quality Gates
 
+Some tests use a real PostgreSQL database. If `DATABASE_URL` is not set, the test setup uses the local database `taxshield_ledger_test`. Prepare it once:
+
+```bash
+createdb taxshield_ledger_test
+DATABASE_URL="postgresql://$USER@localhost:5432/taxshield_ledger_test" pnpm prisma migrate deploy
+```
+
+The serverless integration test reads the built backend, so run `pnpm build` before the first `pnpm test`.
+
 ```bash
 # Run the complete unit test suite
 pnpm test
@@ -121,7 +130,13 @@ pnpm lint
 
 # Build production bundle (Vite SPA + bundled Express backend)
 pnpm build
+
+# Verify the built backend loads with all external dependencies installed
+pnpm verify:bundle
+pnpm start
 ```
+
+The bundle marks npm packages as external, so every package it loads must be listed in `taxshield-ledger-oss/package.json` dependencies. `pnpm build` runs `pnpm verify:bundle` automatically after the bundle is written. It fails when a required external package is missing from `node_modules`.
 
 ---
 

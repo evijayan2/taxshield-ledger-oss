@@ -29,11 +29,17 @@ export function getEmailProvider(): EmailProvider {
         break;
       case 'console':
       default:
+        if (process.env.NODE_ENV === 'production') {
+          throw new Error('EMAIL_PROVIDER must be configured to resend, sendgrid, or smtp in production.');
+        }
         activeProvider = new ConsoleEmailProvider();
         break;
     }
   } catch (err: any) {
-    console.warn(`[TaxShield Email] Failed to initialize provider "${providerType}": ${err.message}. Falling back to console provider.`);
+    if (process.env.NODE_ENV === 'production') {
+      throw new Error(`Email provider "${providerType}" failed to initialize: ${err.message}`);
+    }
+    console.warn(`[TaxShield Email] Failed to initialize provider "${providerType}": ${err.message}. Falling back to console provider (dev only).`);
     activeProvider = new ConsoleEmailProvider();
   }
 

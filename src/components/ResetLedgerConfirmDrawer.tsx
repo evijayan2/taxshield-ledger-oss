@@ -1,4 +1,5 @@
 import React, { useEffect } from 'react';
+import { useDialogA11y } from './SlideOverDrawer';
 import { 
   X, 
   AlertTriangle, 
@@ -52,10 +53,11 @@ export function ResetLedgerConfirmDrawer({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, isResetting, onClose]);
 
+  const dialogPanelRef = useDialogA11y({ isOpen: isOpen, onClose, disableClose: isResetting });
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 overflow-hidden" role="dialog" aria-modal="true" aria-labelledby="reset-drawer-title">
+    <div ref={dialogPanelRef} tabIndex={-1} className="fixed inset-0 z-50 overflow-hidden" role="dialog" aria-modal="true" aria-labelledby="reset-drawer-title">
       {/* Dark backdrop overlay with blur */}
       <div 
         className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm transition-opacity animate-in fade-in duration-200"

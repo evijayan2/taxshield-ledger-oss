@@ -77,7 +77,7 @@ describe('vercel-preview-migrate', () => {
     expect(runCommand).toHaveBeenCalledTimes(2);
     expect(runCommand).toHaveBeenNthCalledWith(
       2,
-      'pnpm exec tsx scripts/sync-tax-packages.ts --server "https://tax-rule-packaging-engine.vercel.app" --confirm',
+      'pnpm exec tsx scripts/sync-tax-packages.ts --server https://tax-rule-packaging-engine.vercel.app --confirm',
       expect.objectContaining({
         stdio: 'inherit',
         env: expect.objectContaining({

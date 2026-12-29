@@ -122,9 +122,8 @@ export function AuditTrailView({ logs }: AuditTrailViewProps) {
       {/* JSON State Diff Inspector Modal */}
       {selectedLog && (
         <div className="fixed inset-0 z-50 overflow-hidden">
-          <div
-            className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm transition-opacity animate-in fade-in duration-300"
-            onClick={() => setSelectedLog(null)}
+          <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm transition-opacity animate-in fade-in duration-300"
+            onClick={() => setSelectedLog(null)} aria-hidden="true"
           />
           <div className="fixed inset-y-0 right-0 max-w-2xl w-full flex pl-0 sm:pl-10">
             <div className="w-full bg-white dark:bg-slate-900 border-l border-slate-200 dark:border-slate-800 shadow-2xl overflow-y-auto flex flex-col h-full animate-in slide-in-from-right duration-300 p-4 sm:p-6 space-y-4">

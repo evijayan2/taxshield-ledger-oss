@@ -8,6 +8,5 @@ coverage/
 !.env.example
 *.pdf
 *.traineddata
-pnpm-lock.yaml
 shared-core/
 

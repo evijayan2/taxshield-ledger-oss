@@ -118,7 +118,7 @@ export const PayrollCalendarView: React.FC<PayrollCalendarViewProps> = ({
       {/* Header Banner */}
       <div className="glass-panel p-6 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="flex items-start gap-4">
-          <div className="p-3 rounded-xl bg-emerald-600 text-slate-900 dark:text-white shadow-xs">
+          <div className="p-3 rounded-xl bg-emerald-700 text-white shadow-xs">
             <Calendar className="w-6 h-6" />
           </div>
           <div>
@@ -307,9 +307,8 @@ export const PayrollCalendarView: React.FC<PayrollCalendarViewProps> = ({
       {/* Pay Schedule Settings Slide-Over Drawer */}
       {isConfigDrawerOpen && (
         <div className="fixed inset-0 z-50 overflow-hidden">
-          <div
-            className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm transition-opacity animate-in fade-in duration-300"
-            onClick={() => setIsConfigDrawerOpen(false)}
+          <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm transition-opacity animate-in fade-in duration-300"
+            onClick={() => setIsConfigDrawerOpen(false)} aria-hidden="true"
           />
           <div className="fixed inset-y-0 right-0 max-w-xl w-full flex">
             <div className="w-full bg-white dark:bg-slate-900 border-l border-slate-200 dark:border-slate-800 shadow-2xl overflow-y-auto p-6 space-y-6 animate-in slide-in-from-right duration-300">

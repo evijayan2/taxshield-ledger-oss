@@ -21,15 +21,23 @@ const FontSizeContext = createContext<FontSizeContextType | undefined>(undefined
  */
 export function FontSizeProvider({ children }: { children: React.ReactNode }) {
   const [fontSize, setFontSize] = useState<FontSize>(() => {
-    const saved = localStorage.getItem('taxshield_font_size') as FontSize;
-    if (saved && ['sm', 'md', 'lg', 'xl'].includes(saved)) {
-      return saved;
+    try {
+      const saved = localStorage.getItem('taxshield_font_size') as FontSize;
+      if (saved && ['sm', 'md', 'lg', 'xl'].includes(saved)) {
+        return saved;
+      }
+    } catch {
+      // Storage unavailable
     }
     return 'md';
   });
 
   useEffect(() => {
-    localStorage.setItem('taxshield_font_size', fontSize);
+    try {
+      localStorage.setItem('taxshield_font_size', fontSize);
+    } catch {
+      // Storage unavailable
+    }
     const pxSize = FONT_SIZE_MAP[fontSize] || '16px';
     document.documentElement.style.fontSize = pxSize;
   }, [fontSize]);

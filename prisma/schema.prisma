@@ -65,6 +65,11 @@ enum MembershipStatus {
   DEACTIVATED
 }
 
+enum ResetTokenPurpose {
+  PASSWORD_RESET
+  INVITE
+}
+
 enum BankReconciliationStatus {
   UNMATCHED
   NEEDS_REVIEW
@@ -158,6 +163,8 @@ model Company {
   taxPaymentAllocations TaxPaymentAllocation[]
   achBatches         AchBatch[]
   taxSettings        CompanyTaxSetting[]
+  w9InviteTokens     W9InviteToken[]
+  passwordResetTokens PasswordResetToken[]
   experienceRateHistories ExperienceRateHistory[]
   taxFilingUploadTemplates TaxFilingUploadTemplate[]
 
@@ -681,17 +688,26 @@ model Session {
 }
 
 model PasswordResetToken {
-  id        String    @id @default(uuid())
-  userId    String    @map("user_id")
-  tokenHash String    @unique @map("token_hash")
-  expiresAt DateTime  @map("expires_at")
-  usedAt    DateTime? @map("used_at")
-  createdAt DateTime  @default(now()) @map("created_at")
+  id                 String            @id @default(uuid())
+  userId             String            @map("user_id")
+  purpose            ResetTokenPurpose @default(PASSWORD_RESET)
+  companyId          String?           @map("company_id")
+  invitedDisplayName String?           @map("invited_display_name")
+  tokenHash          String            @unique @map("token_hash")
+  expiresAt          DateTime          @map("expires_at")
+  usedAt             DateTime?         @map("used_at")
+  createdAt          DateTime          @default(now()) @map("created_at")
 
-  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user               User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  company            Company?          @relation(fields: [companyId], references: [id], onDelete: Cascade)
 
+  @@index([companyId])
+  @@index([userId, purpose])
   @@map("password_reset_tokens")
 }
+
+// Note: PostgreSQL partial unique index "company_single_owner" on company_memberships(company_id)
+// WHERE role = 'OWNER' AND status = 'ACTIVE' is enforced via SQL migration.
 
 model CompanyMembership {
   id         String           @id @default(uuid())
@@ -1120,6 +1136,24 @@ model TaxFilingUploadTemplate {
   @@unique([companyId, portalKey])
   @@index([companyId, isEnabled])
   @@map("tax_filing_upload_templates")
+}
+
+model W9InviteToken {
+  id             String    @id @default(uuid())
+  tokenHash      String    @unique @map("token_hash")
+  companyId      String    @map("company_id")
+  employeeId     String    @map("employee_id")
+  contractorName String    @map("contractor_name")
+  companyName    String    @map("company_name")
+  expiresAt      DateTime  @map("expires_at")
+  usedAt         DateTime? @map("used_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+
+  company        Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@index([companyId, employeeId])
+  @@index([expiresAt])
+  @@map("w9_invite_tokens")
 }
 
 

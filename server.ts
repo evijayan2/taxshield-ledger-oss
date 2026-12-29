@@ -765,19 +765,25 @@ export function createServerApp(): express.Express {
         return res.status(400).json({ error: 'Missing Stripe-Signature header' });
       }
 
-      const { verifyStripeSignature, processStripeCheckoutCompleted } = await import('taxshield-ledger-core');
+      const { verifyStripeSignature, processStripeCheckoutCompleted, processStripePaymentIntent } =
+        await import('taxshield-ledger-core');
       const isValid = verifyStripeSignature(rawBody, signature, webhookSecret);
       if (!isValid) {
         return res.status(400).json({ error: 'Invalid Stripe signature' });
       }
 
       const event = req.body;
-      if (event?.type === 'checkout.session.completed' || event?.type === 'payment_intent.succeeded') {
+      if (event?.type === 'checkout.session.completed') {
         const session = event.data?.object || event;
-        if (event.type === 'checkout.session.completed' && session.payment_status !== 'paid') {
+        if (session.payment_status !== 'paid') {
           return res.json({ received: true, message: 'Deferred settlement: payment not yet paid.' });
         }
         const result = await processStripeCheckoutCompleted(String(event.id || `evt_${Date.now()}`), session);
+        return res.json({ received: true, result });
+      }
+      if (event?.type === 'payment_intent.succeeded') {
+        const paymentIntent = event.data?.object || event;
+        const result = await processStripePaymentIntent(String(event.id || `evt_${Date.now()}`), paymentIntent);
         return res.json({ received: true, result });
       }
 

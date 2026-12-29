@@ -660,6 +660,12 @@ async function assertNoForeignOwnedIdsSnake(
   }
 }
 
+/**
+ * Saves the full client ledger state with tenant-scoped upserts.
+ * Rows missing from the payload are kept, not deleted, so cascaded child
+ * records (W-9s, tax lines, histories) are never lost by auto-save.
+ * Removals need dedicated per-entity delete endpoints.
+ */
 export async function saveAllDataToPostgres(rawData: any, authenticatedCompanyId?: string): Promise<{ success: boolean; error?: string }> {
   const pool = getPool();
   if (!pool) {
@@ -908,7 +914,7 @@ export async function saveAllDataToPostgres(rawData: any, authenticatedCompanyId
 
     // 3. Sync Employees (company-scoped, encrypted bank fields)
     if (Array.isArray(data.employees)) {
-      await client.query('DELETE FROM employees WHERE company_id = $1', [fallbackCompId]);
+      // Upsert in place so existing employees and their cascaded child records are preserved.
       for (const emp of data.employees) {
         const locCode = emp.localTaxJurisdictionCode || emp.paPsdCode || null;
         const locName = emp.localTaxJurisdictionName || emp.paPsdName || null;
@@ -926,7 +932,44 @@ export async function saveAllDataToPostgres(rawData: any, authenticatedCompanyId
             state_allowances, local_tax_jurisdiction_code, local_tax_jurisdiction_name,
             local_tax_rate, local_flat_tax_annual, local_flat_tax_exempt, tax_attributes,
             bank_name, account_type, routing_number, account_number, bank_account_masked, is_active
-          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37)`,
+          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37)
+          ON CONFLICT (id) DO UPDATE SET
+            company_id = EXCLUDED.company_id,
+            first_name = EXCLUDED.first_name,
+            last_name = EXCLUDED.last_name,
+            age = EXCLUDED.age,
+            email = EXCLUDED.email,
+            phone = EXCLUDED.phone,
+            ssn_last_four = EXCLUDED.ssn_last_four,
+            ssn_encrypted = EXCLUDED.ssn_encrypted,
+            street_address = EXCLUDED.street_address,
+            city = EXCLUDED.city,
+            state = EXCLUDED.state,
+            zip = EXCLUDED.zip,
+            employment_type = EXCLUDED.employment_type,
+            pay_rate = EXCLUDED.pay_rate,
+            pay_frequency = EXCLUDED.pay_frequency,
+            w4_filing_status = EXCLUDED.w4_filing_status,
+            w4_multiple_jobs = EXCLUDED.w4_multiple_jobs,
+            w4_dependent_credit = EXCLUDED.w4_dependent_credit,
+            w4_other_income = EXCLUDED.w4_other_income,
+            w4_deductions = EXCLUDED.w4_deductions,
+            w4_extra_withholding = EXCLUDED.w4_extra_withholding,
+            work_state = EXCLUDED.work_state,
+            state_w4_filing_status = EXCLUDED.state_w4_filing_status,
+            state_allowances = EXCLUDED.state_allowances,
+            local_tax_jurisdiction_code = EXCLUDED.local_tax_jurisdiction_code,
+            local_tax_jurisdiction_name = EXCLUDED.local_tax_jurisdiction_name,
+            local_tax_rate = EXCLUDED.local_tax_rate,
+            local_flat_tax_annual = EXCLUDED.local_flat_tax_annual,
+            local_flat_tax_exempt = EXCLUDED.local_flat_tax_exempt,
+            tax_attributes = EXCLUDED.tax_attributes,
+            bank_name = EXCLUDED.bank_name,
+            account_type = EXCLUDED.account_type,
+            routing_number = EXCLUDED.routing_number,
+            account_number = EXCLUDED.account_number,
+            bank_account_masked = EXCLUDED.bank_account_masked,
+            is_active = EXCLUDED.is_active`,
           [
             emp.id,
             fallbackCompId,
@@ -972,7 +1015,6 @@ export async function saveAllDataToPostgres(rawData: any, authenticatedCompanyId
 
     // 4. Sync Mileage Logs (company-scoped)
     if (Array.isArray(data.mileageLogs)) {
-      await client.query('DELETE FROM mileage_logs WHERE company_id = $1', [fallbackCompId]);
       for (const m of data.mileageLogs) {
         if (!validEmployeeIds.has(m.employeeId)) {
           throw new CrossTenantError('Mileage log references an employee outside this company.');
@@ -983,7 +1025,23 @@ export async function saveAllDataToPostgres(rawData: any, authenticatedCompanyId
             business_purpose, start_odometer, end_odometer, calculated_miles,
             rate_applied, mileage_allowance, is_reimbursable_accountable_plan,
             status, linked_pay_stub_id, notes
-          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
+          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+          ON CONFLICT (id) DO UPDATE SET
+            company_id = EXCLUDED.company_id,
+            employee_id = EXCLUDED.employee_id,
+            trip_date = EXCLUDED.trip_date,
+            origin_location = EXCLUDED.origin_location,
+            destination_location = EXCLUDED.destination_location,
+            business_purpose = EXCLUDED.business_purpose,
+            start_odometer = EXCLUDED.start_odometer,
+            end_odometer = EXCLUDED.end_odometer,
+            calculated_miles = EXCLUDED.calculated_miles,
+            rate_applied = EXCLUDED.rate_applied,
+            mileage_allowance = EXCLUDED.mileage_allowance,
+            is_reimbursable_accountable_plan = EXCLUDED.is_reimbursable_accountable_plan,
+            status = EXCLUDED.status,
+            linked_pay_stub_id = EXCLUDED.linked_pay_stub_id,
+            notes = EXCLUDED.notes`,
           [
             m.id,
             fallbackCompId,
@@ -1008,7 +1066,6 @@ export async function saveAllDataToPostgres(rawData: any, authenticatedCompanyId
 
     // 5. Sync Travel Expenses (company-scoped)
     if (Array.isArray(data.travelExpenses)) {
-      await client.query('DELETE FROM travel_expenses WHERE company_id = $1', [fallbackCompId]);
       for (const t of data.travelExpenses) {
         if (!validEmployeeIds.has(t.employeeId)) {
           throw new CrossTenantError('Travel expense references an employee outside this company.');
@@ -1018,7 +1075,21 @@ export async function saveAllDataToPostgres(rawData: any, authenticatedCompanyId
             id, company_id, employee_id, mileage_log_id, expense_date, category,
             description, amount, payment_source, receipt_note, receipt_url,
             is_reimbursable, status, linked_pay_stub_id
-          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+          ON CONFLICT (id) DO UPDATE SET
+            company_id = EXCLUDED.company_id,
+            employee_id = EXCLUDED.employee_id,
+            mileage_log_id = EXCLUDED.mileage_log_id,
+            expense_date = EXCLUDED.expense_date,
+            category = EXCLUDED.category,
+            description = EXCLUDED.description,
+            amount = EXCLUDED.amount,
+            payment_source = EXCLUDED.payment_source,
+            receipt_note = EXCLUDED.receipt_note,
+            receipt_url = EXCLUDED.receipt_url,
+            is_reimbursable = EXCLUDED.is_reimbursable,
+            status = EXCLUDED.status,
+            linked_pay_stub_id = EXCLUDED.linked_pay_stub_id`,
           [
             t.id,
             fallbackCompId,
@@ -1042,14 +1113,27 @@ export async function saveAllDataToPostgres(rawData: any, authenticatedCompanyId
     // 6. Sync Payroll Runs (company-scoped)
     const validRunIds = new Set<string>(runIdsInPayload);
     if (Array.isArray(data.payrollRuns)) {
-      await client.query('DELETE FROM payroll_runs WHERE company_id = $1', [fallbackCompId]);
+      // Upsert in place so liabilities, ACH batches, and pay stubs stay linked.
       for (const r of data.payrollRuns) {
         await client.query(
           `INSERT INTO payroll_runs (
             id, company_id, period_start, period_end, pay_date, status,
             total_gross, total_employee_taxes, total_reimbursements,
             total_net_pay, total_employer_taxes, total_company_cost, stubs_count
-          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+          ON CONFLICT (id) DO UPDATE SET
+            company_id = EXCLUDED.company_id,
+            period_start = EXCLUDED.period_start,
+            period_end = EXCLUDED.period_end,
+            pay_date = EXCLUDED.pay_date,
+            status = EXCLUDED.status,
+            total_gross = EXCLUDED.total_gross,
+            total_employee_taxes = EXCLUDED.total_employee_taxes,
+            total_reimbursements = EXCLUDED.total_reimbursements,
+            total_net_pay = EXCLUDED.total_net_pay,
+            total_employer_taxes = EXCLUDED.total_employer_taxes,
+            total_company_cost = EXCLUDED.total_company_cost,
+            stubs_count = EXCLUDED.stubs_count`,
           [
             r.id,
             fallbackCompId,
@@ -1071,14 +1155,9 @@ export async function saveAllDataToPostgres(rawData: any, authenticatedCompanyId
 
     // 7. Sync Pay Stubs (company-scoped via payroll_runs)
     if (Array.isArray(data.payStubs)) {
-      if (validRunIds.size === 0) {
-        const existingRuns = await client.query('SELECT id FROM payroll_runs WHERE company_id = $1', [fallbackCompId]);
-        for (const r of existingRuns.rows) validRunIds.add(r.id);
-      }
-      await client.query(
-        'DELETE FROM pay_stubs WHERE payroll_run_id IN (SELECT id FROM payroll_runs WHERE company_id = $1)',
-        [fallbackCompId]
-      );
+      // Include existing runs so pay stubs that reference runs not in the payload stay valid.
+      const existingRuns = await client.query('SELECT id FROM payroll_runs WHERE company_id = $1', [fallbackCompId]);
+      for (const r of existingRuns.rows) validRunIds.add(r.id);
       for (const s of data.payStubs) {
         if (!validRunIds.has(s.payrollRunId)) {
           throw new CrossTenantError('Pay stub references a payroll run outside this company.');
@@ -1109,7 +1188,41 @@ export async function saveAllDataToPostgres(rawData: any, authenticatedCompanyId
             employer_social_security, employer_medicare, employee_pa_uc, employer_state_unemployment,
             tax_breakdown, total_employer_taxes, total_company_cost, disbursement_method,
             disbursement_status, ach_trace_ref
-          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34)`,
+          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34)
+          ON CONFLICT (id) DO UPDATE SET
+            payroll_run_id = EXCLUDED.payroll_run_id,
+            employee_id = EXCLUDED.employee_id,
+            period_start = EXCLUDED.period_start,
+            period_end = EXCLUDED.period_end,
+            pay_date = EXCLUDED.pay_date,
+            hours_worked = EXCLUDED.hours_worked,
+            overtime_hours = EXCLUDED.overtime_hours,
+            hourly_rate = EXCLUDED.hourly_rate,
+            gross_earnings = EXCLUDED.gross_earnings,
+            federal_income_tax = EXCLUDED.federal_income_tax,
+            social_security_tax = EXCLUDED.social_security_tax,
+            medicare_tax = EXCLUDED.medicare_tax,
+            state_code = EXCLUDED.state_code,
+            locality_code = EXCLUDED.locality_code,
+            locality_name = EXCLUDED.locality_name,
+            state_income_tax = EXCLUDED.state_income_tax,
+            local_income_tax = EXCLUDED.local_income_tax,
+            local_flat_tax = EXCLUDED.local_flat_tax,
+            total_employee_taxes = EXCLUDED.total_employee_taxes,
+            mileage_reimbursement = EXCLUDED.mileage_reimbursement,
+            travel_expenses_reimbursement = EXCLUDED.travel_expenses_reimbursement,
+            total_reimbursements = EXCLUDED.total_reimbursements,
+            net_pay = EXCLUDED.net_pay,
+            employer_social_security = EXCLUDED.employer_social_security,
+            employer_medicare = EXCLUDED.employer_medicare,
+            employee_pa_uc = EXCLUDED.employee_pa_uc,
+            employer_state_unemployment = EXCLUDED.employer_state_unemployment,
+            tax_breakdown = EXCLUDED.tax_breakdown,
+            total_employer_taxes = EXCLUDED.total_employer_taxes,
+            total_company_cost = EXCLUDED.total_company_cost,
+            disbursement_method = EXCLUDED.disbursement_method,
+            disbursement_status = EXCLUDED.disbursement_status,
+            ach_trace_ref = EXCLUDED.ach_trace_ref`,
           [
             s.id,
             s.payrollRunId,
@@ -1152,14 +1265,28 @@ export async function saveAllDataToPostgres(rawData: any, authenticatedCompanyId
 
     // 8. Sync Compliance Tasks (company-scoped)
     if (Array.isArray(data.complianceTasks)) {
-      await client.query('DELETE FROM compliance_tasks WHERE company_id = $1', [fallbackCompId]);
       for (const c of data.complianceTasks) {
         await client.query(
           `INSERT INTO compliance_tasks (
             id, company_id, jurisdiction, form_identifier, title, tax_period_label,
             due_date, filing_method, portal_url, status, amount_due,
             box_values, confirmation_number, filed_date, notes
-          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
+          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+          ON CONFLICT (id) DO UPDATE SET
+            company_id = EXCLUDED.company_id,
+            jurisdiction = EXCLUDED.jurisdiction,
+            form_identifier = EXCLUDED.form_identifier,
+            title = EXCLUDED.title,
+            tax_period_label = EXCLUDED.tax_period_label,
+            due_date = EXCLUDED.due_date,
+            filing_method = EXCLUDED.filing_method,
+            portal_url = EXCLUDED.portal_url,
+            status = EXCLUDED.status,
+            amount_due = EXCLUDED.amount_due,
+            box_values = EXCLUDED.box_values,
+            confirmation_number = EXCLUDED.confirmation_number,
+            filed_date = EXCLUDED.filed_date,
+            notes = EXCLUDED.notes`,
           [
             c.id,
             fallbackCompId,
@@ -1183,13 +1310,22 @@ export async function saveAllDataToPostgres(rawData: any, authenticatedCompanyId
 
     // 9. Sync General Expenses (company-scoped)
     if (Array.isArray(data.generalExpenses)) {
-      await client.query('DELETE FROM general_expenses WHERE company_id = $1', [fallbackCompId]);
       for (const g of data.generalExpenses) {
         await client.query(
           `INSERT INTO general_expenses (
             id, company_id, expense_date, category, payee, description, amount,
             schedule_c_line, is_tax_deductible, notes
-          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+          ON CONFLICT (id) DO UPDATE SET
+            company_id = EXCLUDED.company_id,
+            expense_date = EXCLUDED.expense_date,
+            category = EXCLUDED.category,
+            payee = EXCLUDED.payee,
+            description = EXCLUDED.description,
+            amount = EXCLUDED.amount,
+            schedule_c_line = EXCLUDED.schedule_c_line,
+            is_tax_deductible = EXCLUDED.is_tax_deductible,
+            notes = EXCLUDED.notes`,
           [
             g.id,
             fallbackCompId,
@@ -1210,10 +1346,6 @@ export async function saveAllDataToPostgres(rawData: any, authenticatedCompanyId
     if (Array.isArray(data.timesheets)) {
       try {
         await client.query('SAVEPOINT save_timesheets');
-        await client.query(
-          'DELETE FROM timesheets WHERE employee_id IN (SELECT id FROM employees WHERE company_id = $1)',
-          [fallbackCompId]
-        );
         for (const t of data.timesheets) {
           if (!validEmployeeIds.has(t.employeeId)) {
             throw new CrossTenantError('Timesheet references an employee outside this company.');
@@ -1222,7 +1354,18 @@ export async function saveAllDataToPostgres(rawData: any, authenticatedCompanyId
             `INSERT INTO timesheets (
               id, employee_id, work_date, start_time, end_time, unpaid_break_minutes,
               regular_hours, overtime_hours, notes, status, linked_pay_stub_id
-            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+            ON CONFLICT (id) DO UPDATE SET
+              employee_id = EXCLUDED.employee_id,
+              work_date = EXCLUDED.work_date,
+              start_time = EXCLUDED.start_time,
+              end_time = EXCLUDED.end_time,
+              unpaid_break_minutes = EXCLUDED.unpaid_break_minutes,
+              regular_hours = EXCLUDED.regular_hours,
+              overtime_hours = EXCLUDED.overtime_hours,
+              notes = EXCLUDED.notes,
+              status = EXCLUDED.status,
+              linked_pay_stub_id = EXCLUDED.linked_pay_stub_id`,
             [
               t.id,
               t.employeeId,

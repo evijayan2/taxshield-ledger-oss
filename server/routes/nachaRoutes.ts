@@ -31,6 +31,7 @@ import {
 export const nachaRouter = Router();
 
 const INACTIVE_BATCH_STATUSES = ['FAILED', 'CANCELLED', 'VOID'];
+const SETTLED_BATCH_STATUSES = ['SETTLED', 'COMPLETED', 'PAID'];
 
 /**
  * Decrypts an enc:v1:-protected bank field, throwing if a non-empty value fails decryption.
@@ -165,6 +166,22 @@ async function recordAchBatchAndStubs(
         'An active ACH batch already exists for this payroll run. Pass allowRetry: true to generate a replacement batch.'
       );
     }
+  } else {
+    const settled = await tx.achBatch.findFirst({
+      where: { companyId, payrollRunId: runId, status: { in: SETTLED_BATCH_STATUSES } },
+      select: { id: true },
+    });
+    if (settled) {
+      throw new ClientError(409, 'Cannot replace a settled ACH batch for this payroll run.');
+    }
+    await tx.achBatch.updateMany({
+      where: {
+        companyId,
+        payrollRunId: runId,
+        status: { notIn: INACTIVE_BATCH_STATUSES },
+      },
+      data: { status: 'VOID' },
+    });
   }
 
   const batch = await tx.achBatch.create({
@@ -302,6 +319,7 @@ nachaRouter.post('/companies/:id/payroll-runs/:runId/nacha-batch', requireAuth, 
     });
     if (!payrollRun) return res.status(404).json({ success: false, error: 'Payroll run not found' });
 
+    let includeProcessingStubs = false;
     if (!allowRetry) {
       const existing = await prisma.achBatch.findFirst({
         where: {
@@ -317,6 +335,19 @@ nachaRouter.post('/companies/:id/payroll-runs/:runId/nacha-batch', requireAuth, 
           error: 'An active ACH batch already exists for this payroll run. Pass allowRetry: true to generate a replacement batch.',
         });
       }
+    } else {
+      const priorBatches = await prisma.achBatch.findMany({
+        where: { companyId, payrollRunId: runId },
+        select: { id: true, status: true },
+      });
+      if (priorBatches.some((batch) => SETTLED_BATCH_STATUSES.includes(batch.status))) {
+        return res.status(409).json({
+          success: false,
+          error: 'Cannot replace a settled ACH batch for this payroll run.',
+        });
+      }
+      // PROCESSING stubs are included only when a prior batch is explicitly replaced.
+      includeProcessingStubs = priorBatches.length > 0;
     }
 
     const employees = await prisma.employee.findMany({
@@ -333,6 +364,7 @@ nachaRouter.post('/companies/:id/payroll-runs/:runId/nacha-batch', requireAuth, 
       {
         effectiveEntryDate: parsedDate.iso,
         companyEntryDescription: entryDescription,
+        includeProcessingStubs,
       }
     );
 

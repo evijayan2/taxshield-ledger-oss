@@ -276,4 +276,30 @@ describe('NACHA Direct Deposit Workflow & AchBatch Persistence (Story 4)', () =>
       )
     ).toThrow(NachaValidationError);
   });
+
+  it('excludes PAID and PROCESSING paystubs unless a replacement batch is requested', async () => {
+    const company = await prisma.company.findUniqueOrThrow({ where: { id: companyId } });
+    const employees = await prisma.employee.findMany({ where: { companyId } });
+    const make = (id: string, empId: string, status: string) => ({
+      ...mockStubData(payrollRunId, empId, 1000, 800, 'ACH'),
+      id,
+      disbursementStatus: status,
+    });
+    const stubs = [
+      make('stub-paid', employee1Id, 'PAID'),
+      make('stub-processing', employee2Id, 'PROCESSING'),
+      make('stub-pending', employee1Id, 'PENDING'),
+    ] as unknown as PayStub[];
+
+    const normal = generatePayrollNachaBatch(company as unknown as Company, stubs, employees as unknown as Employee[], {
+      effectiveEntryDate: '2026-11-20',
+    });
+    expect(normal.updatedPayStubs.map((p) => p.payStubId)).toEqual(['stub-pending']);
+
+    const replacement = generatePayrollNachaBatch(company as unknown as Company, stubs, employees as unknown as Employee[], {
+      effectiveEntryDate: '2026-11-20',
+      includeProcessingStubs: true,
+    });
+    expect(replacement.updatedPayStubs.map((p) => p.payStubId)).toEqual(['stub-processing', 'stub-pending']);
+  });
 });

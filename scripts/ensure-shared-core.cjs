@@ -8,19 +8,22 @@ const PINNED_SHARED_CORE_COMMIT = 'c7fec6a516e4175c77d2dcddefecd16025bbaaaf'; //
 const COMMIT_SHA_PATTERN = /^[0-9a-f]{40}$/;
 
 /**
- * Resolves the pinned shared-core commit SHA. Only a full 40-character SHA is
- * accepted so builds cannot follow a moving branch or tag.
+ * Resolves the shared-core commit SHA. If SHARED_CORE_COMMIT env var or commit option
+ * is provided, uses that exact SHA. Otherwise returns null, which means "use latest main branch".
  * @param {object} [options]
  * @param {string} [options.commit]
  * @param {Record<string, string | undefined>} [options.env]
- * @returns {string}
+ * @returns {string | null}
  */
 function resolvePinnedCommit(options = {}) {
   const env = options.env || process.env;
-  const raw = options.commit || env.SHARED_CORE_COMMIT || PINNED_SHARED_CORE_COMMIT;
-  const commit = String(raw || '').trim().toLowerCase();
+  const raw = options.commit || env.SHARED_CORE_COMMIT;
+  if (!raw) {
+    return null; // No pinned commit → use latest main branch
+  }
+  const commit = String(raw).trim().toLowerCase();
   if (!COMMIT_SHA_PATTERN.test(commit)) {
-    throw new Error('SHARED_CORE_COMMIT must be a 40-character commit SHA (branch names are not allowed).');
+    throw new Error('SHARED_CORE_COMMIT must be a full 40-character commit SHA (branch names are not allowed).');
   }
   return commit;
 }
@@ -37,31 +40,35 @@ function runGitStep(args, command, useSafeExecFile, runCommand) {
 }
 
 /**
- * Fetches and checks out an exact commit SHA into targetDir.
+ * Fetches and checks out an exact commit SHA (or latest main branch) into targetDir.
  * @param {string} targetDir
  * @param {string} repoUrl
- * @param {string} commit
+ * @param {string | null} commit
  * @param {(cmd: string) => void} runCommand
  * @param {(p: string) => boolean} fileExists
  * @param {boolean} useSafeExecFile
  * @returns {string | null}
  */
-function clonePinnedInto(targetDir, repoUrl, commit, runCommand, fileExists, useSafeExecFile) {
+function cloneInto(targetDir, repoUrl, commit, runCommand, fileExists, useSafeExecFile) {
   const steps = [
     { args: ['init', targetDir], command: `git init "${targetDir}"` },
     {
       args: ['-C', targetDir, 'remote', 'add', 'origin', repoUrl],
       command: `git -C "${targetDir}" remote add origin "${repoUrl}"`,
     },
-    {
-      args: ['-C', targetDir, 'fetch', '--depth', '1', 'origin', commit],
-      command: `git -C "${targetDir}" fetch --depth 1 origin "${commit}"`,
-    },
-    {
-      args: ['-C', targetDir, 'checkout', '--detach', 'FETCH_HEAD'],
-      command: `git -C "${targetDir}" checkout --detach FETCH_HEAD`,
-    },
   ];
+  if (commit) {
+    steps.push(
+      { args: ['-C', targetDir, 'fetch', '--depth', '1', 'origin', commit], command: `git -C "${targetDir}" fetch --depth 1 origin "${commit}"` },
+      { args: ['-C', targetDir, 'checkout', '--detach', 'FETCH_HEAD'], command: `git -C "${targetDir}" checkout --detach FETCH_HEAD` },
+    );
+  } else {
+    // No pinned SHA: fetch latest main branch
+    steps.push(
+      { args: ['-C', targetDir, 'fetch', '--depth', '1', 'origin', 'main'], command: `git -C "${targetDir}" fetch --depth 1 origin main` },
+      { args: ['-C', targetDir, 'checkout', '--detach', 'FETCH_HEAD'], command: `git -C "${targetDir}" checkout --detach FETCH_HEAD` },
+    );
+  }
   try {
     for (const step of steps) {
       runGitStep(step.args, step.command, useSafeExecFile, runCommand);
@@ -93,6 +100,31 @@ function linkSharedCoreNodeModules(rootDir, location, fileExists, symlinkSync) {
 }
 
 /**
+ * Creates a `shared-core` symlink in the OSS root pointing to the resolved core location.
+ * This is needed because vite.config.ts looks for ../shared-core or ./shared-core,
+ * but the actual repo is named taxshield-ledger-core.
+ * @param {string} rootDir
+ * @param {string} coreLocation
+ * @param {(p: string) => boolean} fileExists
+ * @param {(target: string, p: string, type?: string) => void} symlinkSync
+ */
+function linkSharedCoreAlias(rootDir, coreLocation, fileExists, symlinkSync) {
+  const aliasCandidates = [
+    path.resolve(rootDir, '..', 'shared-core'),
+    path.resolve(rootDir, 'shared-core'),
+  ];
+  for (const aliasPath of aliasCandidates) {
+    try {
+      if (!fileExists(aliasPath)) {
+        symlinkSync(coreLocation, aliasPath, 'junction');
+      }
+    } catch {
+      // Best-effort; may already exist
+    }
+  }
+}
+
+/**
  * Resolves or pins the shared-core repository location for build environments.
  * @param {object} [options]
  * @param {string} [options.rootDir]
@@ -119,22 +151,25 @@ function ensureSharedCore(options = {}) {
 
   if (fileExists(path.join(parentSharedCore, 'src/index.ts'))) {
     linkSharedCoreNodeModules(rootDir, parentSharedCore, fileExists, symlinkSync);
+    linkSharedCoreAlias(rootDir, parentSharedCore, fileExists, symlinkSync);
     return { status: 'found', location: parentSharedCore, source: 'parent' };
   }
   if (fileExists(path.join(localSharedCore, 'src/index.ts'))) {
     linkSharedCoreNodeModules(rootDir, localSharedCore, fileExists, symlinkSync);
+    linkSharedCoreAlias(rootDir, localSharedCore, fileExists, symlinkSync);
     return { status: 'found', location: localSharedCore, source: 'local' };
   }
 
   const clonedTo =
-    clonePinnedInto(parentSharedCore, repoUrl, commit, runCommand, fileExists, useSafeExecFile) ||
-    clonePinnedInto(localSharedCore, repoUrl, commit, runCommand, fileExists, useSafeExecFile);
+    cloneInto(parentSharedCore, repoUrl, commit, runCommand, fileExists, useSafeExecFile) ||
+    cloneInto(localSharedCore, repoUrl, commit, runCommand, fileExists, useSafeExecFile);
 
   if (!clonedTo) {
-    throw new Error(`Unable to clone shared-core from ${repoUrl} at commit ${commit}`);
+    throw new Error(`Unable to clone shared-core from ${repoUrl}${commit ? ` at commit ${commit}` : ' (latest main)'}`);
   }
 
   linkSharedCoreNodeModules(rootDir, clonedTo, fileExists, symlinkSync);
+  linkSharedCoreAlias(rootDir, clonedTo, fileExists, symlinkSync);
 
   return {
     status: 'cloned',

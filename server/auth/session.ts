@@ -32,12 +32,25 @@ export interface AuthenticatedUserSession {
 }
 
 /**
- * Creates a new session in PostgreSQL with a SHA-256 hashed token.
+ * Creates a new session bound to one ACTIVE company membership for the user.
  */
 export async function createSession(
   userId: string,
+  membershipId: string,
   expiresInMs: number = DEFAULT_SESSION_DURATION_MS
 ): Promise<{ opaqueToken: string; sessionId: string; expiresAt: Date }> {
+  if (!userId || !membershipId) {
+    throw new Error('INVALID_MEMBERSHIP');
+  }
+
+  const membership = await prisma.companyMembership.findFirst({
+    where: { id: membershipId, userId, status: 'ACTIVE' },
+    select: { id: true },
+  });
+  if (!membership) {
+    throw new Error('INVALID_MEMBERSHIP');
+  }
+
   const opaqueToken = generateOpaqueToken();
   const tokenHash = hashToken(opaqueToken);
   const expiresAt = new Date(Date.now() + expiresInMs);
@@ -45,6 +58,7 @@ export async function createSession(
   const session = await prisma.session.create({
     data: {
       userId,
+      membershipId: membership.id,
       tokenHash,
       expiresAt,
     },
@@ -70,13 +84,8 @@ export async function validateSession(opaqueToken: string): Promise<Authenticate
   const session = await prisma.session.findUnique({
     where: { tokenHash },
     include: {
-      user: {
-        include: {
-          memberships: {
-            where: { status: { in: ['ACTIVE', 'DEACTIVATED'] } },
-          },
-        },
-      },
+      user: true,
+      membership: true,
     },
   });
 
@@ -99,6 +108,25 @@ export async function validateSession(opaqueToken: string): Promise<Authenticate
     return null;
   }
 
+  const boundMembership = session.membership;
+  if (!boundMembership || boundMembership.userId !== session.userId) {
+    // The bound membership is missing or belongs to another user.
+    await prisma.session.updateMany({
+      where: { id: session.id, revokedAt: null },
+      data: { revokedAt: new Date() },
+    });
+    return null;
+  }
+
+  // Revoke sessions whose bound membership is no longer active.
+  if (boundMembership.status !== 'ACTIVE') {
+    await prisma.session.updateMany({
+      where: { id: session.id, revokedAt: null },
+      data: { revokedAt: new Date() },
+    });
+    return null;
+  }
+
   // Update last seen timestamp asynchronously
   prisma.session.update({
     where: { id: session.id },
@@ -106,8 +134,6 @@ export async function validateSession(opaqueToken: string): Promise<Authenticate
   }).catch((err) => {
     console.error('Failed to update session lastSeenAt:', err);
   });
-
-  const activeMembership = session.user.memberships[0] || null;
 
   return {
     user: {
@@ -121,14 +147,12 @@ export async function validateSession(opaqueToken: string): Promise<Authenticate
       expiresAt: session.expiresAt,
       createdAt: session.createdAt,
     },
-    membership: activeMembership
-      ? {
-          id: activeMembership.id,
-          companyId: activeMembership.companyId,
-          role: activeMembership.role,
-          status: activeMembership.status,
-        }
-      : null,
+    membership: {
+      id: boundMembership.id,
+      companyId: boundMembership.companyId,
+      role: boundMembership.role,
+      status: boundMembership.status,
+    },
   };
 }
 

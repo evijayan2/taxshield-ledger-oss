@@ -60,8 +60,8 @@ importers:
         specifier: ^6.25.0
         version: 6.51.2
       taxshield-ledger-core:
-        specifier: file:../shared-core
-        version: file:../shared-core(prisma@6.19.3(typescript@5.8.3))(typescript@5.8.3)
+        specifier: file:../taxshield-ledger-core
+        version: file:../taxshield-ledger-core(prisma@6.19.3(typescript@5.8.3))(typescript@5.8.3)
       tesseract.js:
         specifier: ^7.0.0
         version: 7.0.0
@@ -1778,8 +1778,8 @@ packages:
     resolution: {integrity: sha512-PLvwBVHOkT+I3o03s88ZTNf9xid1+7kS5qGKxIXUsC8iEfpmvRYCzptLiajDcpbS8tVmMUlAFQk9NdgF1UUQWA==}
     engines: {node: '>=6'}
 
-  taxshield-ledger-core@file:../shared-core:
-    resolution: {directory: ../shared-core, type: directory}
+  taxshield-ledger-core@file:../taxshield-ledger-core:
+    resolution: {directory: ../taxshield-ledger-core, type: directory}
 
   tesseract.js-core@7.0.0:
     resolution: {integrity: sha512-WnNH518NzmbSq9zgTPeoF8c+xmilS8rFIl1YKbk/ptuuc7p6cLNELNuPAzcmsYw450ca6bLa8j3t0VAtq435Vw==}
@@ -3506,7 +3506,7 @@ snapshots:
 
   tapable@2.3.6: {}
 
-  taxshield-ledger-core@file:../shared-core(prisma@6.19.3(typescript@5.8.3))(typescript@5.8.3):
+  taxshield-ledger-core@file:../taxshield-ledger-core(prisma@6.19.3(typescript@5.8.3))(typescript@5.8.3):
     dependencies:
       '@midlandsbank/node-nacha': 2.1.1
       '@prisma/client': 6.19.3(prisma@6.19.3(typescript@5.8.3))(typescript@5.8.3)

@@ -5,12 +5,12 @@ import { hashPassword } from '../../server/auth/password.js';
 import { calculateW2Summaries } from '../../src/utils/w2w3Data.js';
 import { Employee, Organization, PayStub } from '../../src/types.js';
 
-describe('Employee Portal & Inactive Read-Only Access', () => {
+describe('Employee Portal Access & Inactive Staff Read-Only UI', () => {
   const testCompanyId = `comp_ro_${Date.now()}`;
   const ownerEmail = `owner_ro_${Date.now()}@example.com`;
   const employeeEmail = `emp_ro_${Date.now()}@example.com`;
   let employeeUserId: string;
-  let employeeSessionToken: string;
+  let employeeMembershipId: string;
 
   beforeAll(async () => {
     // Create test company
@@ -29,7 +29,7 @@ describe('Employee Portal & Inactive Read-Only Access', () => {
       },
     });
 
-    // Create employee user
+    // Create employee user with a deactivated membership
     const passwordHash = await hashPassword('EmployeePass2026!');
     const empUser = await prisma.user.create({
       data: {
@@ -45,14 +45,18 @@ describe('Employee Portal & Inactive Read-Only Access', () => {
           create: {
             companyId: testCompanyId,
             role: 'EMPLOYEE',
-            status: 'DEACTIVATED', // Inactive / Deactivated
+            status: 'DEACTIVATED',
           },
         },
       },
     });
     employeeUserId = empUser.id;
+    const membership = await prisma.companyMembership.findFirst({
+      where: { userId: empUser.id, companyId: testCompanyId },
+    });
+    employeeMembershipId = membership!.id;
 
-    // Create employee payroll record
+    // Create employee payroll record marked inactive
     await prisma.employee.create({
       data: {
         id: `emp_record_${Date.now()}`,
@@ -66,7 +70,7 @@ describe('Employee Portal & Inactive Read-Only Access', () => {
         payFrequency: 'BI_WEEKLY',
         employmentType: 'W2_HOURLY',
         w4FilingStatus: 'SINGLE',
-        isActive: false, // Inactive employee record
+        isActive: false,
       },
     });
   });
@@ -81,19 +85,39 @@ describe('Employee Portal & Inactive Read-Only Access', () => {
     await prisma.$disconnect();
   });
 
-  it('should authenticate and validate session for deactivated employee in read-only mode', async () => {
-    const { opaqueToken } = await createSession(employeeUserId);
-    employeeSessionToken = opaqueToken;
+  it('should reject and revoke a deactivated employee session', async () => {
+    await prisma.companyMembership.update({
+      where: { id: employeeMembershipId },
+      data: { status: 'ACTIVE', acceptedAt: new Date() },
+    });
+    const { opaqueToken } = await createSession(employeeUserId, employeeMembershipId);
+    await prisma.companyMembership.update({
+      where: { id: employeeMembershipId },
+      data: { status: 'DEACTIVATED' },
+    });
 
-    const authSession = await validateSession(employeeSessionToken);
-    expect(authSession).not.toBeNull();
-    expect(authSession?.user.email).toBe(employeeEmail);
-    expect(authSession?.membership).not.toBeNull();
-    expect(authSession?.membership?.role).toBe('EMPLOYEE');
-    expect(authSession?.membership?.status).toBe('DEACTIVATED');
+    const authSession = await validateSession(opaqueToken);
+    expect(authSession).toBeNull();
+
+    const revoked = await prisma.session.findFirst({
+      where: { userId: employeeUserId, revokedAt: { not: null } },
+    });
+    expect(revoked).not.toBeNull();
   });
 
-  it('should permit inactive employee to access their historical paystubs and W-2 calculations', () => {
+  it('should allow an active membership with an inactive staff profile to validate', async () => {
+    await prisma.companyMembership.updateMany({
+      where: { userId: employeeUserId, companyId: testCompanyId },
+      data: { status: 'ACTIVE', acceptedAt: new Date() },
+    });
+
+    const { opaqueToken } = await createSession(employeeUserId, employeeMembershipId);
+    const authSession = await validateSession(opaqueToken);
+    expect(authSession?.membership?.status).toBe('ACTIVE');
+    expect(authSession?.membership?.role).toBe('EMPLOYEE');
+  });
+
+  it('should compute historical W-2 figures for an inactive employee record', () => {
     const org: Organization = {
       id: testCompanyId,
       name: 'Acme Test LLC',
@@ -126,7 +150,7 @@ describe('Employee Portal & Inactive Read-Only Access', () => {
       w4OtherIncome: 0,
       w4Deductions: 0,
       w4ExtraWithholding: 0,
-      isActive: false, // Inactive staff
+      isActive: false,
     };
 
     const stubs: PayStub[] = [
@@ -168,7 +192,6 @@ describe('Employee Portal & Inactive Read-Only Access', () => {
       },
     ];
 
-    // Compute Form W-2 for the inactive employee
     const w2Summaries = calculateW2Summaries(org, [employee], stubs);
     expect(w2Summaries).toHaveLength(1);
     expect(w2Summaries[0].employeeLastName).toBe('Employee');

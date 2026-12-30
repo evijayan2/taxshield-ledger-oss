@@ -34,7 +34,7 @@ async function seedInvoice(): Promise<{ companyId: string; invoiceId: string; ta
     data: { companyId: company.id, name: 'Customer Co', email: 'billing@customer.test' },
   });
   const invoice = await prisma.invoice.create({
-    data: {
+    data: ({
       companyId: company.id,
       customerId: customer.id,
       taxYearId: taxYear.id,
@@ -45,7 +45,7 @@ async function seedInvoice(): Promise<{ companyId: string; invoiceId: string; ta
       subtotal: 125.5,
       totalAmount: 125.5,
       amountPaid: 0,
-    },
+    }) as any,
   });
   return { companyId: company.id, invoiceId: invoice.id, taxYearId: taxYear.id };
 }

@@ -414,12 +414,12 @@ export function AuthProvider({ children }: AuthProviderProps) {
     }
   };
 
-  const isAuthorized = Boolean(user && membership && (membership.status === 'ACTIVE' || membership.status === 'DEACTIVATED'));
+  const isAuthorized = Boolean(user && membership && membership.status === 'ACTIVE');
   const isOwner = Boolean(membership?.role === 'OWNER' && membership?.status === 'ACTIVE');
   const isEmployee = Boolean(membership?.role === 'EMPLOYEE');
   const isReadOnly = Boolean(
     isReadOnlyState ||
-    (membership?.role === 'EMPLOYEE' && (membership?.status === 'DEACTIVATED' || employeeProfile?.isActive === false))
+    (membership?.role === 'EMPLOYEE' && membership?.status === 'ACTIVE' && employeeProfile?.isActive === false)
   );
 
   return (

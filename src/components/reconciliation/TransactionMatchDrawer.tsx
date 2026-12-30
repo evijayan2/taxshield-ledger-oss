@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useDialogA11y } from '../SlideOverDrawer';
 import {
   X,
@@ -74,12 +74,19 @@ export function TransactionMatchDrawer({
     return 'OTHER';
   };
 
-  const initialCat = suggestCategory(transaction.cleanPayee);
+  const initialCat = suggestCategory(transaction?.cleanPayee ?? '');
   const [selectedCategory, setSelectedCategory] = useState<any>(initialCat);
-  const [description, setDescription] = useState(transaction.cleanPayee);
+  const [description, setDescription] = useState(transaction?.cleanPayee ?? '');
   const [isDeductible, setIsDeductible] = useState(true);
   const [activeTab, setActiveTab] = useState<'MATCH' | 'CREATE_EXPENSE'>('MATCH');
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  // Reset form state when transaction changes
+  useEffect(() => {
+    setSelectedCategory(initialCat);
+    setDescription(transaction?.cleanPayee ?? '');
+    setActiveTab('MATCH');
+  }, [transaction]);
 
   const handleConfirmCandidate = async (candidate: CandidateMatch) => {
     setIsSubmitting(true);

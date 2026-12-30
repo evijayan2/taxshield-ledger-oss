@@ -294,7 +294,7 @@ taxUploadTemplateRouter.post(
       const fallbackStubs = Array.isArray(req.body?.payStubs) ? req.body.payStubs : null;
       const fallbackEmployees = Array.isArray(req.body?.employees) ? req.body.employees : [];
 
-      if (!payrollRun && (!fallbackRun || fallbackRun.id !== runId)) {
+      if (!payrollRun) {
         return res.status(404).json({ success: false, error: 'Payroll run not found.' });
       }
 
@@ -310,14 +310,15 @@ taxUploadTemplateRouter.post(
           payDate: toIsoDate(payrollRun.payDate as Date | string),
         };
       } else {
-        const pStart = parseStrictDateOnly(fallbackRun.periodStart);
-        const pEnd = parseStrictDateOnly(fallbackRun.periodEnd);
-        const pDate = parseStrictDateOnly(fallbackRun.payDate || fallbackRun.periodEnd);
+        // This branch should now be unreachable due to the check above, but kept for type coverage
+        const pStart = parseStrictDateOnly(fallbackRun?.periodStart);
+        const pEnd = parseStrictDateOnly(fallbackRun?.periodEnd);
+        const pDate = parseStrictDateOnly(fallbackRun?.payDate || fallbackRun?.periodEnd);
         if (!pStart || !pEnd || !pDate) {
           return res.status(400).json({ success: false, error: 'Invalid payroll run dates. Expected YYYY-MM-DD.' });
         }
         resolvedRun = {
-          id: String(fallbackRun.id),
+          id: String(fallbackRun?.id),
           periodStart: pStart.iso,
           periodEnd: pEnd.iso,
           payDate: pDate.iso,
@@ -326,9 +327,9 @@ taxUploadTemplateRouter.post(
 
       const resolvedStubs = payrollRun?.payStubs?.length
         ? payrollRun.payStubs
-        : (fallbackStubs ?? []);
+        : [];
 
-      const rawEmployees = employees.length > 0 ? employees : fallbackEmployees;
+      const rawEmployees = employees.length > 0 ? employees : [];
       const dbEmployeesById = new Map<string, any>(employees.map((e: any) => [e.id, e]));
       const resolvedEmployees = rawEmployees.map((emp: any) => {
         // Only ever decrypt ssnEncrypted fetched from this company's DB rows (prevents decryption oracle).

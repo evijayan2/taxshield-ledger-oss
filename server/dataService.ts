@@ -1384,8 +1384,7 @@ export async function saveAllDataToPostgres(rawData: any, authenticatedCompanyId
         await client.query('RELEASE SAVEPOINT save_timesheets');
       } catch (tsErr) {
         await client.query('ROLLBACK TO SAVEPOINT save_timesheets');
-        if (tsErr instanceof CrossTenantError || tsErr instanceof ValidationError) throw tsErr;
-        console.warn('[dataService] Could not sync timesheets table:', tsErr instanceof Error ? tsErr.message : 'unknown error');
+        throw tsErr;
       }
     }
 
@@ -1421,7 +1420,7 @@ export async function saveAllDataToPostgres(rawData: any, authenticatedCompanyId
         await client.query('RELEASE SAVEPOINT save_audit_logs');
       } catch (auditErr) {
         await client.query('ROLLBACK TO SAVEPOINT save_audit_logs');
-        console.warn('[dataService] Could not sync audit_log_entries table:', auditErr instanceof Error ? auditErr.message : 'unknown error');
+        throw auditErr;
       }
     }
 
@@ -1454,8 +1453,7 @@ export async function saveAllDataToPostgres(rawData: any, authenticatedCompanyId
         await client.query('RELEASE SAVEPOINT save_tax_years');
       } catch (tyErr) {
         await client.query('ROLLBACK TO SAVEPOINT save_tax_years');
-        if (tyErr instanceof ValidationError) throw tyErr;
-        console.warn('[dataService] Could not sync tax_years table:', tyErr instanceof Error ? tyErr.message : 'unknown error');
+        throw tyErr;
       }
     }
 

@@ -108,8 +108,8 @@ function linkSharedCoreNodeModules(rootDir, location, fileExists, symlinkSync) {
  */
 function ensureSharedCore(options = {}) {
   const rootDir = options.rootDir || path.resolve(__dirname, '..');
-  const parentSharedCore = options.parentSharedCore || path.resolve(rootDir, '../shared-core');
-  const localSharedCore = options.localSharedCore || path.resolve(rootDir, 'shared-core');
+  const parentSharedCore = options.parentSharedCore || path.resolve(rootDir, '../taxshield-ledger-core');
+  const localSharedCore = options.localSharedCore || path.resolve(rootDir, 'taxshield-ledger-core');
   const repoUrl = options.repoUrl || 'https://github.com/evijayan2/taxshield-ledger-core.git';
   const commit = resolvePinnedCommit(options);
   const fileExists = options.fileExists || ((filePath) => fs.existsSync(filePath));

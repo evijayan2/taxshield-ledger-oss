@@ -292,7 +292,7 @@ authRouter.post('/bootstrap', bootstrapLimiter, async (req: Request, res: Respon
       return { user: newUser, membership, company };
     });
 
-    const { opaqueToken, expiresAt } = await createSession(result.user.id);
+    const { opaqueToken, expiresAt } = await createSession(result.user.id, result.membership.id);
     setSessionCookie(res, opaqueToken, expiresAt);
 
     res.json({
@@ -500,7 +500,7 @@ authRouter.post('/bootstrap/owner', bootstrapLimiter, async (req: Request, res: 
       return { user: newUser, membership };
     });
 
-    const { opaqueToken, expiresAt } = await createSession(result.user.id);
+    const { opaqueToken, expiresAt } = await createSession(result.user.id, result.membership.id);
     setSessionCookie(res, opaqueToken, expiresAt);
 
     res.json({
@@ -551,6 +551,7 @@ authRouter.post('/login', loginLimiter, async (req: Request, res: Response) => {
         credential: true,
         memberships: {
           where: { status: 'ACTIVE' },
+          orderBy: [{ acceptedAt: 'desc' }, { id: 'asc' }],
           take: 1,
         },
       },
@@ -585,7 +586,7 @@ authRouter.post('/login', loginLimiter, async (req: Request, res: Response) => {
       return;
     }
 
-    const { opaqueToken, expiresAt } = await createSession(user.id);
+    const { opaqueToken, expiresAt } = await createSession(user.id, activeMembership.id);
     setSessionCookie(res, opaqueToken, expiresAt);
 
     res.json({
@@ -648,7 +649,8 @@ authRouter.get('/me', requireAuth, async (req: AuthenticatedRequest, res: Respon
 
     const isReadOnly =
       req.membership?.role === 'EMPLOYEE' &&
-      (req.membership?.status === 'DEACTIVATED' || employeeRecord?.isActive === false);
+      req.membership?.status === 'ACTIVE' &&
+      employeeRecord?.isActive === false;
 
     res.json({
       success: true,
@@ -1144,12 +1146,19 @@ authRouter.post('/accept-invite', inviteLimiter, async (req: Request, res: Respo
       });
     }
 
-    const { opaqueToken, expiresAt } = await createSession(resetRecord.userId);
-    setSessionCookie(res, opaqueToken, expiresAt);
-
     const activeMembership = await prisma.companyMembership.findFirst({
       where: { userId: resetRecord.userId, companyId: targetCompanyId, status: 'ACTIVE' },
     });
+    if (!activeMembership) {
+      res.status(409).json({
+        success: false,
+        error: 'Unable to activate company membership for this invitation.',
+      });
+      return;
+    }
+
+    const { opaqueToken, expiresAt } = await createSession(resetRecord.userId, activeMembership.id);
+    setSessionCookie(res, opaqueToken, expiresAt);
 
     res.json({
       success: true,
@@ -1181,8 +1190,9 @@ authRouter.post('/update-credentials', requireAuth, credentialUpdateLimiter, asy
     const { currentPassword, newEmail, newPassword, confirmPassword, displayName } = req.body ?? {};
     const userId = req.user?.id;
     const companyId = req.membership?.companyId;
+    const membershipId = req.membership?.id;
 
-    if (!userId || !companyId) {
+    if (!userId || !companyId || !membershipId) {
       res.status(401).json({ success: false, error: 'Unauthorized request.' });
       return;
     }
@@ -1303,7 +1313,7 @@ authRouter.post('/update-credentials', requireAuth, credentialUpdateLimiter, asy
       });
 
       await revokeAllUserSessions(userId);
-      const { opaqueToken, expiresAt } = await createSession(userId);
+      const { opaqueToken, expiresAt } = await createSession(userId, membershipId);
       setSessionCookie(res, opaqueToken, expiresAt);
     }
 

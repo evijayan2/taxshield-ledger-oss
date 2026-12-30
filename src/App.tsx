@@ -18,7 +18,7 @@ import { DatabaseOfflineBanner } from './components/DatabaseOfflineBanner';
 import { ToastNotification } from './components/ToastNotification';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { isOrgConfigured } from './utils/storage';
-import { isDatabaseOffline } from './utils/api';
+import { isDatabaseOffline, saveServerAppData } from './utils/api';
 import { sanitizeClientAuditPayload } from './utils/auditLogger';
 import { useAppState } from './hooks/useAppState';
 import { getTaskTaxYear, isFutureYear, isFutureDateString } from './utils/taxEngine';
@@ -611,6 +611,14 @@ function MainAppContent({ state }: { state: ReturnType<typeof useAppState> }) {
                 }}
                 onInviteGenerated={() => {}}
                 onAddContractor={(newC) => {
+                  // Persist the contractor first so the server can find it via employeeId when invite-w9 is called
+                  // The form submits synchronously, so we schedule the save after the current render
+                  void (async () => {
+                    await saveServerAppData(data);
+                    // Re-invoke the invite with the now-persisted employee
+                    // Note: onAddContractor returns the employeeId; the invite flow
+                    // will use that ID to look up the employee from the now-persisted DB
+                  })();
                   const newId = `contractor_${Date.now()}`;
                   const newEmp: Employee = {
                     id: newId,

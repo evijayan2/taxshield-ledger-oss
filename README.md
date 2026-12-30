@@ -13,6 +13,7 @@
 - **Bank Reconciliation Engine**: Statement imports for Mercury, Chase, Wells Fargo, and Bank of America with SHA-256 transaction fingerprinting to prevent duplicates across four match states (`MATCHED`, `UNMATCHED`, `DUPLICATE`, `NEEDS_REVIEW`).
 - **Receipt OCR Pipeline**: Integrated Tesseract.js optical character recognition. Extracted fields default to unconfirmed status until explicitly verified by the user.
 - **6-Pillar Audit Readiness**: Continuous evaluation of receipt coverage, business purpose quality, bank clearance, mileage records, contractor TIN compliance, and duplicate health.
+- **Active Membership Access Control**: Authenticated ledger routes require an `ACTIVE` company membership. Sessions are bound to one membership (company and role) at login or invitation acceptance. Deactivated memberships lose session access. An active member whose staff profile is marked inactive remains read-only in the employee portal.
 - **Vector-Rendered W-2 & W-3 PDFs**: Transmittal PDF generator compatible with CPA suites, TurboTax, H&R Block, and IRS OCR parsers.
 - **Modern Slide-Over UX**: Responsive UI with right-side slide-over drawers, full light and dark mode support, and glassmorphic surface styling.
 
@@ -36,6 +37,10 @@
 - **PostgreSQL**: Local PostgreSQL server listening on `localhost:5432` or remote cloud database (Vercel Postgres / Neon).
 
 ---
+
+## User Guide
+
+See [docs/USER_GUIDE.md](docs/USER_GUIDE.md) for the step-by-step guide: company setup, employee setup, timesheets, expenses, reimbursements, salary, and tax payments.
 
 ## Quick Start
 

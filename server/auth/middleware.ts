@@ -1,5 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
-import { validateSession, revokeSession, AuthenticatedUserSession } from './session.js';
+import { validateSession, AuthenticatedUserSession, revokeSession, hashToken } from './session.js';
+import { prisma } from '../prisma.js';
 import { runWithTenant } from '../tenantScope.js';
 
 export const SESSION_COOKIE_NAME = 'taxshield_session';
@@ -43,28 +44,37 @@ export async function requireAuth(req: AuthenticatedRequest, res: Response, next
   }
 
   try {
-    const authSession = await validateSession(token);
+    // Pre-check for an inactive bound membership before strict validation revokes it.
+  const dbSession = await prisma.session.findUnique({
+    where: { tokenHash: hashToken(token) },
+    include: { membership: true },
+  });
+  const now = Date.now();
+  if (
+    dbSession &&
+    !dbSession.revokedAt &&
+    dbSession.expiresAt.getTime() > now &&
+    dbSession.membership &&
+    dbSession.membership.status !== 'ACTIVE'
+  ) {
+    await revokeSession(token);
+    res.status(403).json({
+      success: false,
+      error: 'Your company membership is not active.',
+      code: 'MEMBERSHIP_INACTIVE',
+    });
+    return;
+  }
 
-    if (!authSession) {
-      res.status(401).json({
-        success: false,
-        error: 'Session expired or invalid. Please sign in again.',
-        code: 'SESSION_INVALID',
-      });
-      return;
-    }
-
-    if (!authSession.membership || authSession.membership.status !== 'ACTIVE') {
-      if (authSession.membership?.status === 'DEACTIVATED') {
-        await revokeSession(token).catch(() => {});
-      }
-      res.status(403).json({
-        success: false,
-        error: 'Your company membership is not active.',
-        code: 'MEMBERSHIP_INACTIVE',
-      });
-      return;
-    }
+  const authSession = await validateSession(token);
+  if (!authSession) {
+    res.status(401).json({
+      success: false,
+      error: 'Session expired or invalid. Please sign in again.',
+      code: 'SESSION_INVALID',
+    });
+    return;
+  }
 
     req.user = authSession.user;
     req.sessionInfo = authSession.session;

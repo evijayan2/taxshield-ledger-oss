@@ -127,10 +127,10 @@ async function persistGeneratedLiabilities(
       if (!dueParsed || !periodParsed) {
         throw new ClientError(400, 'Computed tax liability contains an invalid date.');
       }
-      totalCents += amountCents;
-
       const existing = await tx.payrollTaxLiability.findUnique({ where: { id: item.id } });
       if (existing && existing.status === 'SETTLED') continue;
+
+      totalCents += amountCents;
 
       await tx.payrollTaxLiability.upsert({
         where: { id: item.id },

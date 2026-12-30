@@ -29,8 +29,9 @@ export interface EmployeePortalDocumentsViewProps {
 
 /**
  * Dedicated Employee Portal Documents View.
- * Allows employees (both active and inactive/deactivated) to review and download
+ * Allows employees with an active company membership to review and download
  * their official itemized pay stubs, payment history, and IRS Form W-2 wage statements.
+ * Deactivated memberships cannot access authenticated data routes.
  */
 export function EmployeePortalDocumentsView({
   user,
@@ -76,7 +77,7 @@ export function EmployeePortalDocumentsView({
               Employee Account in Read-Only Mode
             </span>
             <p className="text-amber-800 dark:text-amber-300 leading-relaxed">
-              Your staff account is currently inactive. You have full, permanent access to view, download, and print your historical payroll statements, paystubs, and IRS Form W-2 tax documents. Timesheet entry and write access are disabled.
+              Your staff profile is marked inactive. You can still view, download, and print your historical payroll statements, paystubs, and IRS Form W-2 tax documents. Timesheet entry and write access are disabled.
             </p>
           </div>
         </div>

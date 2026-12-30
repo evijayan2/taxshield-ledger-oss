@@ -9,7 +9,9 @@ describe('Auth & Company Membership Lifecycle (Database)', () => {
   const employeeEmail = `test_emp_${Date.now()}@authmemb.tax`;
   let companyId: string;
   let ownerUserId: string;
+  let ownerMembershipId: string;
   let employeeUserId: string;
+  let employeeMembershipId: string;
   let activeOpaqueToken: string;
 
   beforeAll(async () => {
@@ -81,6 +83,7 @@ describe('Auth & Company Membership Lifecycle (Database)', () => {
     });
 
     ownerUserId = user.id;
+    ownerMembershipId = user.memberships[0].id;
     expect(user.email).toBe(testEmail);
     expect(user.credential?.passwordHash).toBeTruthy();
     expect(user.memberships).toHaveLength(1);
@@ -114,7 +117,7 @@ describe('Auth & Company Membership Lifecycle (Database)', () => {
   });
 
   it('should create a session, validate it, and return authenticated user and active membership', async () => {
-    const { opaqueToken, expiresAt } = await createSession(ownerUserId);
+    const { opaqueToken, expiresAt } = await createSession(ownerUserId, ownerMembershipId);
     activeOpaqueToken = opaqueToken;
 
     expect(opaqueToken).toBeTruthy();
@@ -172,6 +175,7 @@ describe('Auth & Company Membership Lifecycle (Database)', () => {
     const activeEmp = await prisma.companyMembership.findFirst({
       where: { userId: employeeUserId, status: 'ACTIVE' },
     });
+    employeeMembershipId = activeEmp!.id;
     expect(activeEmp?.status).toBe('ACTIVE');
     expect(activeEmp?.role).toBe('EMPLOYEE');
   });
@@ -183,7 +187,7 @@ describe('Auth & Company Membership Lifecycle (Database)', () => {
   });
 
   it('should reject validation for deactivated users', async () => {
-    const { opaqueToken } = await createSession(employeeUserId);
+    const { opaqueToken } = await createSession(employeeUserId, employeeMembershipId);
     // Deactivate user
     await prisma.user.update({
       where: { id: employeeUserId },

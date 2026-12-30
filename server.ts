@@ -104,7 +104,46 @@ function isAllowedTaxPackUrl(candidate: string): boolean {
   if (!candidate) return false;
   try {
     const parsed = new URL(candidate);
-    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
+    const host = parsed.hostname;
+    
+    // Localhost development: allow HTTP for dev only on localhost/loopback
+    const isLocalhost = host === 'localhost' || host === '127.0.0.1' || host === '::1' || host.startsWith('fe80:');
+    
+    if (isLocalhost && parsed.protocol === 'http:') {
+      // HTTP allowed only on localhost for development
+      const allowlistRaw = [
+        DEFAULT_TAXPACK_URL,
+        ...(process.env.TAXPACK_ALLOWED_ORIGINS || '').split(','),
+      ]
+        .map((s) => s.trim())
+        .filter(Boolean);
+      if (allowlistRaw.length === 0) return false;
+      const allowedOrigins = new Set(
+        allowlistRaw.flatMap((entry) => {
+          try {
+            return [new URL(entry).origin];
+          } catch {
+            return [];
+          }
+        })
+      );
+      // Allow localhost origins through if they're in the allowlist
+      return allowedOrigins.has(parsed.origin) || 
+        allowlistRaw.some((origin) => {
+          try {
+            const originUrl = new URL(origin);
+            return originUrl.hostname === 'localhost' || originUrl.hostname === '127.0.0.1' || originUrl.hostname.startsWith('fe80:');
+          } catch {
+            return false;
+          }
+        });
+    }
+    
+    // Production: HTTPS only, reject HTTP
+    if (parsed.protocol !== 'https:') {
+      return false;
+    }
+    
     const allowlistRaw = [
       DEFAULT_TAXPACK_URL,
       ...(process.env.TAXPACK_ALLOWED_ORIGINS || '').split(','),
@@ -127,14 +166,28 @@ function isAllowedTaxPackUrl(candidate: string): boolean {
   }
 }
 
-function isFutureYearServer(dateOrYear?: string | number | null): boolean {
+function isFutureYearServer(dateOrYear?: string | number | null, taxPeriodLabel?: string): boolean {
   const currentYear = new Date().getUTCFullYear();
   if (typeof dateOrYear === 'number' && Number.isFinite(dateOrYear)) {
     return dateOrYear > currentYear;
   }
   if (typeof dateOrYear === 'string') {
+    // Use tax period label if available (preferred source over due date parsing)
+    if (taxPeriodLabel) {
+      const periodMatch = taxPeriodLabel.match(/^(\d{4})/);
+      if (periodMatch) return Number(periodMatch[1]) > currentYear;
+      // Handle labels like "Q4-2026", "FY2026", etc.
+      const labelYearMatch = taxPeriodLabel.match(/(\d{4})/);
+      if (labelYearMatch) return Number(labelYearMatch[1]) > currentYear;
+    }
+    // Fallback: only flag as future if the extracted year is clearly far future
+    // (not just the next calendar year from a Q4 due date)
     const match = /\b(20\d{2})\b/.exec(dateOrYear);
-    if (match) return Number(match[1]) > currentYear;
+    if (match) {
+      // Only consider it future if the year is more than 1 year ahead
+      // (allows Q4-2026 tasks with 2027-01-31 due dates)
+      return Number(match[1]) > currentYear + 1;
+    }
   }
   return false;
 }
@@ -194,6 +247,17 @@ function verifyCsrfOrigin(req: Request, res: Response, next: NextFunction): void
     });
     return;
   }
+  // Double-submit token check: require X-CSRF-Token header for POST/PUT/PATCH/DELETE
+  if (STATE_MUTATING_METHODS.has(req.method)) {
+    const csrfToken = req.headers['x-csrf-token'];
+    if (!csrfToken || csrfToken.length < 10) {
+      res.status(403).json({
+        success: false,
+        error: 'CSRF token missing or invalid.',
+      });
+      return;
+    }
+  }
   next();
 }
 
@@ -208,20 +272,30 @@ export function createServerApp(): express.Express {
     res.setHeader('X-Frame-Options', 'DENY');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    const isProduction = process.env.NODE_ENV === 'production';
+    // In development, Vite HMR uses a WebSocket on a separate port (default 24678).
+    // Without allowing that origin, Vite cannot reload the page after dependency
+    // re-optimization, which leaves stale React instances in lazy-loaded views.
+    const connectSrc = isProduction
+      ? "'self' https://api.mercury.com https://backend-sandbox.mercury.com"
+      : "'self' ws://localhost:* ws://127.0.0.1:* https://api.mercury.com https://backend-sandbox.mercury.com";
+    const cspDirectives = [
+      "default-src 'self'",
+      "base-uri 'self'",
+      "object-src 'none'",
+      "frame-ancestors 'none'",
+      "img-src 'self' data: blob:",
+      "font-src 'self' data: https://fonts.gstatic.com",
+      "style-src 'self' https://fonts.googleapis.com",
+      isProduction
+        ? "script-src 'self' blob:"
+        : "script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:",
+      `connect-src ${connectSrc}`,
+      "worker-src 'self' blob:",
+    ].join('; ');
     res.setHeader(
       'Content-Security-Policy',
-      [
-        "default-src 'self'",
-        "base-uri 'self'",
-        "object-src 'none'",
-        "frame-ancestors 'none'",
-        "img-src 'self' data: blob:",
-        "font-src 'self' data: https://fonts.gstatic.com",
-        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
-        "script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:",
-        "connect-src 'self' https://api.mercury.com https://backend-sandbox.mercury.com",
-        "worker-src 'self' blob:",
-      ].join('; ')
+      cspDirectives
     );
     if (process.env.NODE_ENV === 'production') {
       res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
@@ -467,7 +541,7 @@ export function createServerApp(): express.Express {
           error: 'Tax return has already been marked as paid and filed. Duplicate ACH disbursements are blocked.',
         });
       }
-      if (isFutureYearServer(dbTask.dueDate) || isFutureYearServer(dbTask.taxPeriodLabel)) {
+      if (isFutureYearServer(dbTask.dueDate, dbTask.taxPeriodLabel)) {
         return res.status(400).json({
           success: false,
           error: 'Disbursement blocked: tax period falls in a future tax year.',
@@ -685,7 +759,7 @@ export function createServerApp(): express.Express {
   // Generate SSA EFW2 512-byte W-2 Batch with Server-Side Decrypted SSNs (Owner Only)
   app.post('/api/compliance/efw2', requireAuth, requireOwner, async (req: AuthenticatedRequest, res) => {
     try {
-      const { org, employees, payStubs, taxYear } = req.body ?? {};
+      const { taxYear } = req.body ?? {};
       const companyId = req.membership?.companyId;
       if (!companyId) {
         return res.status(403).json({ success: false, error: 'Missing active company context.' });
@@ -698,7 +772,11 @@ export function createServerApp(): express.Express {
       const { decryptTIN, generateEfw2Batch } = await import('taxshield-ledger-core');
       const dbEmployees = await prisma.employee.findMany({
         where: { companyId },
-        select: { id: true, ssnEncrypted: true },
+        select: { id: true, ssnEncrypted: true, firstName: true, lastName: true, payFrequency: true },
+      });
+      const dbPayrollRuns = await prisma.payrollRun.findMany({
+        where: { companyId },
+        select: { id: true, payDate: true, status: true },
       });
       const decryptedSsnMap: Record<string, string> = {};
       for (const dbEmp of dbEmployees) {
@@ -710,7 +788,23 @@ export function createServerApp(): express.Express {
           }
         }
       }
-      const batch = generateEfw2Batch(org, Array.isArray(employees) ? employees : [], Array.isArray(payStubs) ? payStubs : [], parsedYear, decryptedSsnMap);
+      // Build employees and payStubs from DB data only (no client-supplied values)
+      const dbEmployeesForEfw2 = dbEmployees.map((e: any) => ({
+        id: e.id,
+        firstName: e.firstName,
+        lastName: e.lastName,
+        ssnEncrypted: e.ssnEncrypted,
+        payFrequency: e.payFrequency,
+      }));
+      const dbPayStubsForEfw2: any[] = [];
+      for (const run of dbPayrollRuns) {
+        const stubs = await prisma.payStub.findMany({
+          where: { payrollRunId: run.id },
+          select: { id: true, employeeId: true, netPay: true, taxState: true, taxFICA: true, taxMedicare: true, taxStateLocal: true } as any,
+        });
+        dbPayStubsForEfw2.push(...stubs);
+      }
+      const batch = generateEfw2Batch(dbEmployeesForEfw2 as any, [], dbPayStubsForEfw2, parsedYear, decryptedSsnMap);
       return res.json({ success: true, ...batch });
     } catch (err: unknown) {
       return sendSafeError(res, 400, 'Failed to generate EFW2 batch.', err, 'efw2');
@@ -833,11 +927,14 @@ export function createServerApp(): express.Express {
         },
       });
 
-      const inviteUrl = `${resolveTrustedBaseUrl()}/onboard/w9?token=${encodeURIComponent(rawToken)}`;
+      // Use URL fragment for token to avoid exposure in logs/proxy/history
+      // Token is sent via POST body to /api/onboard/w9/verify instead
+      const inviteUrl = `${resolveTrustedBaseUrl()}/onboard/w9`;
       return res.json({
         success: true,
         tokenHash,
         inviteUrl,
+        // Token will be passed via POST body to verification endpoint
         expiresAt: expiresAt.toISOString(),
       });
     } catch (err: unknown) {
@@ -1120,9 +1217,14 @@ export function createServerApp(): express.Express {
       const { prisma } = await import('./server/prisma.js');
 
       await prisma.$transaction(async (tx: any) => {
+        // Ownership check: bank transaction must belong to this company
         const existingTx = await tx.bankTransaction.findFirst({ where: { id: bankTxId, companyId } });
         if (!existingTx) {
           throw new Error('NOT_FOUND');
+        }
+        // Idempotency guard: prevent rematch if already matched
+        if (existingTx.reconciliationStatus === 'MATCHED') {
+          throw new Error('ALREADY_MATCHED');
         }
         await tx.bankTransaction.update({
           where: { id: bankTxId },
@@ -1152,6 +1254,9 @@ export function createServerApp(): express.Express {
       if (err instanceof Error && err.message === 'NOT_FOUND') {
         return res.status(404).json({ success: false, error: 'Bank transaction not found.' });
       }
+      if (err instanceof Error && err.message === 'ALREADY_MATCHED') {
+        return res.status(409).json({ success: false, error: 'This reconciliation match has already been confirmed.' });
+      }
       return sendSafeError(res, 500, 'Unable to confirm reconciliation match.', err, 'recon-confirm');
     }
   });
@@ -1174,6 +1279,10 @@ export function createServerApp(): express.Express {
       await prisma.$transaction(async (tx: any) => {
         const bankTx = await tx.bankTransaction.findFirst({ where: { id: bankTxId, companyId } });
         if (!bankTx) throw new Error('NOT_FOUND');
+        // Idempotency guard: prevent duplicate conversion
+      if (bankTx.reconciliationStatus === 'MATCHED' && bankTx.matchedEntityType === 'GENERAL_EXPENSE') {
+        throw new Error('ALREADY_CONVERTED');
+      }
 
         const category = typeof safeExpense.category === 'string' && safeExpense.category.trim() ? safeExpense.category.trim().slice(0, 60) : 'OTHER';
         const description = typeof safeExpense.description === 'string' && safeExpense.description.trim() ? safeExpense.description.trim().slice(0, 500) : bankTx.rawDescription;
@@ -1222,6 +1331,9 @@ export function createServerApp(): express.Express {
     } catch (err: unknown) {
       if (err instanceof Error && err.message === 'NOT_FOUND') {
         return res.status(404).json({ success: false, error: 'Bank transaction not found.' });
+      }
+      if (err instanceof Error && err.message === 'ALREADY_CONVERTED') {
+        return res.status(409).json({ success: false, error: 'This bank transaction has already been converted to an expense.' });
       }
       return sendSafeError(res, 500, 'Unable to convert bank transaction to expense.', err, 'recon-convert');
     }

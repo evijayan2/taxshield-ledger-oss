@@ -224,6 +224,8 @@ async function createHistoricalPayStub(tx: any, runId: string, stub: ValidatedSt
       employerStateUnemployment: fromCents(stub.employerSutaCents),
       totalEmployerTaxes: fromCents(stub.totalEmployerTaxesCents),
       totalCompanyCost: fromCents(stub.totalCompanyCostCents),
+      disbursementMethod: 'MANUAL',
+      disbursementStatus: 'PENDING',
     },
   });
 }

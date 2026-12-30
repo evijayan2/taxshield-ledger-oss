@@ -20,10 +20,12 @@ async function createCompanyAndUser(status: 'ACTIVE' | 'DEACTIVATED'): Promise<{
       isActive: true,
       credential: { create: { passwordHash: await hashPassword('TestPass2026!') } },
       memberships: {
-        create: { companyId, role: 'EMPLOYEE', status, ...(status === 'ACTIVE' ? { acceptedAt: new Date() } : {}) },
+        create: { companyId, role: 'EMPLOYEE', status: 'ACTIVE', acceptedAt: new Date() },
       },
     },
+    include: { memberships: true },
   });
+  const membershipId = user.memberships[0].id;
   if (status === 'ACTIVE') {
     await prisma.employee.create({
       data: {
@@ -40,10 +42,14 @@ async function createCompanyAndUser(status: 'ACTIVE' | 'DEACTIVATED'): Promise<{
       },
     });
   }
-  const { opaqueToken, expiresAt } = await createSession(user.id);
-  const res = { userId: user.id, token: opaqueToken, email };
-  (res as any).expiresAt = expiresAt;
-  return res;
+  const { opaqueToken } = await createSession(user.id, membershipId);
+  if (status === 'DEACTIVATED') {
+    await prisma.companyMembership.update({
+      where: { id: membershipId },
+      data: { status: 'DEACTIVATED' },
+    });
+  }
+  return { userId: user.id, token: opaqueToken, email };
 }
 
 async function listen(app: express.Express): Promise<{ server: http.Server; baseUrl: string }> {
@@ -95,7 +101,7 @@ describe('H12 active membership enforcement', () => {
     }
   });
 
-  it('rejects a DEACTIVATED member with 403 and revokes the session', async () => {
+  it('rejects a DEACTIVATED member and revokes the session', async () => {
     const { token } = await createCompanyAndUser('DEACTIVATED');
     const app = express();
     app.get('/protected', requireAuth, (_req, res) => res.json({ ok: true }));

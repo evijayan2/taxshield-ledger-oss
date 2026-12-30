@@ -163,22 +163,20 @@ describe('taxUploadTemplateRoutes', () => {
       detectedHeaders: ['TaxYear', 'Quarter', 'GrossWages', 'EITWithheld'],
       businessLocationPsd: '150302',
     });
-    (prisma.payrollRun.findFirst as any).mockResolvedValue(null);
-    (prisma.employee.findMany as any).mockResolvedValue([
-      { id: 'emp-1', firstName: 'Jane', lastName: 'Doe', ssnLast4: '1234', ssnEncrypted: encryptedSsn, residentPsdCode: '150302' },
-    ]);
-
-    const res = await requestRoute('POST', '/api/companies/comp-1/payroll-runs/run-local-1/upload-export/PA_KEYSTONE_EIT', {
-      payrollRun: {
-        id: 'run-local-1',
-        periodStart: '2026-11-16',
-        periodEnd: '2026-11-30',
-        payDate: '2026-12-05',
-      },
+    (prisma.payrollRun.findFirst as any).mockResolvedValue({
+      id: 'run-local-1',
+      periodStart: new Date('2026-11-16T00:00:00.000Z'),
+      periodEnd: new Date('2026-11-30T00:00:00.000Z'),
+      payDate: new Date('2026-12-05T00:00:00.000Z'),
       payStubs: [
         { id: 'stub-1', payrollRunId: 'run-local-1', employeeId: 'emp-1', grossEarnings: 1500, localIncomeTax: 15 },
       ],
     });
+    (prisma.employee.findMany as any).mockResolvedValue([
+      { id: 'emp-1', firstName: 'Jane', lastName: 'Doe', ssnLast4: '1234', ssnEncrypted: encryptedSsn, residentPsdCode: '150302' },
+    ]);
+
+    const res = await requestRoute('POST', '/api/companies/comp-1/payroll-runs/run-local-1/upload-export/PA_KEYSTONE_EIT', {});
 
     expect(res.status).toBe(200);
     expect(res.body.success).toBe(true);

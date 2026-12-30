@@ -4,7 +4,7 @@ const path = require('path');
 const { execFileSync } = require('child_process');
 
 // Immutable shared-core revision used by builds when no local checkout exists.
-const PINNED_SHARED_CORE_COMMIT = 'a538301aaa00782fe430faab85a122e3b845f732';
+const PINNED_SHARED_CORE_COMMIT = 'c7fec6a516e4175c77d2dcddefecd16025bbaaaf'; // 2026-12-29: track lockfiles, session binding
 const COMMIT_SHA_PATTERN = /^[0-9a-f]{40}$/;
 
 /**

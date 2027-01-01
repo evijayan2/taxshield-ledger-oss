@@ -192,7 +192,7 @@ describe('Employee Portal Access & Inactive Staff Read-Only UI', () => {
       },
     ];
 
-    const w2Summaries = calculateW2Summaries(org, [employee], stubs);
+    const w2Summaries = calculateW2Summaries(org, [employee], stubs, 2026);
     expect(w2Summaries).toHaveLength(1);
     expect(w2Summaries[0].employeeLastName).toBe('Employee');
     expect(w2Summaries[0].boxes.box1Wages).toBe(2800.0);

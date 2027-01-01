@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { getCsrfToken } from '../utils/csrf';
 import { useDialogA11y } from './SlideOverDrawer';
 import { X, User, DollarSign, Building, FileText, CheckCircle2, AlertCircle } from 'lucide-react';
 import { Employee } from '../types';
@@ -133,9 +134,13 @@ export function StaffFormModal({
         return;
       }
       try {
+        const csrfToken = await getCsrfToken();
         const encRes = await fetch('/api/employees/encrypt-ssn', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            ...(csrfToken ? { 'X-CSRF-Token': csrfToken } : {}),
+          },
           body: JSON.stringify({ ssn: ssnDigits }),
         });
         const encData = await encRes.json();

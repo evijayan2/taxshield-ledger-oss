@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { getCsrfToken } from '../utils/csrf';
 import { useDialogA11y } from './SlideOverDrawer';
 import { Sparkles, X, CheckCircle2, AlertCircle } from 'lucide-react';
 import {
@@ -115,9 +116,13 @@ export function PaymentConciergeDrawer({
 
   const handleSettleFederal = async (conf: string) => {
     if (!federalBundle) return;
+    const csrfToken = await getCsrfToken();
     const res = await fetch(`/api/companies/${company.id}/tax-liabilities/settle-bundle`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        ...(csrfToken ? { 'X-CSRF-Token': csrfToken } : {}),
+      },
       body: JSON.stringify({ liabilityIds: federalBundle.liabilityIds, confirmationNumber: conf }),
     });
     const data = await res.json();
@@ -128,9 +133,13 @@ export function PaymentConciergeDrawer({
   };
 
   const handleSettleState = async (liabilityId: string, conf: string) => {
+    const csrfToken = await getCsrfToken();
     const res = await fetch(`/api/companies/${company.id}/tax-liabilities/${liabilityId}/settle`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        ...(csrfToken ? { 'X-CSRF-Token': csrfToken } : {}),
+      },
       body: JSON.stringify({ confirmationNumber: conf }),
     });
     const data = await res.json();
@@ -144,9 +153,13 @@ export function PaymentConciergeDrawer({
 
   const handleDownloadUploadExport = async (portalKey: string) => {
     const runStubs = payStubs.filter((s) => s.payrollRunId === payrollRun.id);
+    const csrfToken = await getCsrfToken();
     const res = await fetch(`/api/companies/${company.id}/payroll-runs/${payrollRun.id}/upload-export/${portalKey}`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        ...(csrfToken ? { 'X-CSRF-Token': csrfToken } : {}),
+      },
       body: JSON.stringify({
         payrollRun,
         payStubs: runStubs,

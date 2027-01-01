@@ -1,4 +1,5 @@
 import React, { useState, useRef } from 'react';
+import { getCsrfToken } from '../utils/csrf';
 import { useDialogA11y } from './SlideOverDrawer';
 import { 
   X, 
@@ -89,11 +90,16 @@ export const ReceiptOcrScannerDrawer: React.FC<Props> = ({
       populateFieldsFromResult(localResult);
 
       // 2. Also sync to backend API endpoint asynchronously
-      fetch('/api/expenses/scan-receipt', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ rawText: textToScan, fileName: fName, fileUrl: fileDataUri }),
-      })
+      getCsrfToken().then((csrfToken) =>
+        fetch('/api/expenses/scan-receipt', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(csrfToken ? { 'X-CSRF-Token': csrfToken } : {}),
+          },
+          body: JSON.stringify({ rawText: textToScan, fileName: fName, fileUrl: fileDataUri }),
+        })
+      )
         .then((r) => {
           if (!r.ok) console.warn('Background receipt scan sync returned HTTP', r.status);
         })
@@ -138,9 +144,13 @@ export const ReceiptOcrScannerDrawer: React.FC<Props> = ({
           console.warn('Browser OCR failed, attempting server scan:', ocrErr);
           setOcrStatus('Attempting server OCR scan...');
           try {
+            const csrfToken = await getCsrfToken();
             const resp = await fetch('/api/expenses/scan-receipt', {
               method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
+              headers: {
+                'Content-Type': 'application/json',
+                ...(csrfToken ? { 'X-CSRF-Token': csrfToken } : {}),
+              },
               body: JSON.stringify({ fileUrl: fileDataUri, fileName: file.name }),
             });
             if (resp.ok) {

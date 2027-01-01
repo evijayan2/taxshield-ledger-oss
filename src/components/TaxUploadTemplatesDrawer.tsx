@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { getCsrfToken } from '../utils/csrf';
 import { useDialogA11y } from './SlideOverDrawer';
 import { X, Upload, FileSpreadsheet, CheckCircle2, AlertCircle, Trash2, ExternalLink, ShieldCheck } from 'lucide-react';
 import {
@@ -157,9 +158,13 @@ export const TaxUploadTemplatesDrawer: React.FC<TaxUploadTemplatesDrawerProps> =
         ? customPortalLabel.trim()
         : selectedPortal.portalLabel;
 
+      const csrfToken = await getCsrfToken();
       const res = await fetch(`/api/companies/${companyId}/upload-templates/${selectedPortalKey}`, {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(csrfToken ? { 'X-CSRF-Token': csrfToken } : {}),
+        },
         body: JSON.stringify({
           portalLabel: label,
           jurisdiction: selectedPortal.jurisdiction,
@@ -188,8 +193,10 @@ export const TaxUploadTemplatesDrawer: React.FC<TaxUploadTemplatesDrawerProps> =
     setSaving(true);
     setError(null);
     try {
+      const csrfToken = await getCsrfToken();
       const res = await fetch(`/api/companies/${companyId}/upload-templates/${selectedPortalKey}`, {
         method: 'DELETE',
+        headers: csrfToken ? { 'X-CSRF-Token': csrfToken } : undefined,
       });
       const data = await res.json();
       if (!data.success) throw new Error(data.error || 'Failed to remove template.');

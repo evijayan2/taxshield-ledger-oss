@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useDialogA11y } from './SlideOverDrawer';
 import { X, ShieldCheck, AlertCircle, CheckCircle2, History, Building2, Save, FileText } from 'lucide-react';
 import { getStatutorySutaRule, validateSutaRateBounds, formatRatePercent } from 'taxshield-ledger-core';
+import { getCsrfToken } from '../utils/csrf';
 
 export interface SutaSettingsDrawerProps {
   isOpen: boolean;
@@ -115,9 +116,13 @@ export const SutaSettingsDrawer: React.FC<SutaSettingsDrawerProps> = ({
 
     setSaving(true);
     try {
+      const csrfToken = await getCsrfToken();
       const res = await fetch(`/api/companies/${companyId}/suta-rates`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(csrfToken ? { 'X-CSRF-Token': csrfToken } : {}),
+        },
         body: JSON.stringify({
           jurisdiction: selectedState,
           stateAccountId: stateAccountId.trim() || undefined,

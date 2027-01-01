@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { getCsrfToken } from '../utils/csrf';
 import { 
   Landmark, 
   ExternalLink, 
@@ -210,9 +211,13 @@ export function ComplianceFilingsView({
   const handleDownloadEfw2 = async () => {
     let content = '';
     try {
+      const csrfToken = await getCsrfToken();
       const res = await fetch('/api/compliance/efw2', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(csrfToken ? { 'X-CSRF-Token': csrfToken } : {}),
+        },
         body: JSON.stringify({ org, employees, payStubs: yearPayStubs, taxYear: activeTaxYear }),
       });
       const data = await res.json();

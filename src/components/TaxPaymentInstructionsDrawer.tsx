@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { getCsrfToken } from '../utils/csrf';
 import { useDialogA11y } from './SlideOverDrawer';
 import { 
   X, 
@@ -68,9 +69,13 @@ export function TaxPaymentInstructionsDrawer({
     setMercuryPaymentResult(null);
 
     try {
+      const csrfToken = await getCsrfToken();
       const res = await fetch('/api/mercury/disburse-tax', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(csrfToken ? { 'X-CSRF-Token': csrfToken } : {}),
+        },
         body: JSON.stringify({
           ...(org.mercuryApiKey ? { apiKey: org.mercuryApiKey } : {}),
           environment: org.mercuryEnvironment || 'SANDBOX',

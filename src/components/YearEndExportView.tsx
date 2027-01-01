@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { getCsrfToken } from '../utils/csrf';
 import { FileText, Download, FileSpreadsheet, CheckCircle2, Shield, Calendar, ArrowRight } from 'lucide-react';
 import { AllAppData } from '../types';
 import { 
@@ -79,9 +80,13 @@ export function YearEndExportView({ data }: YearEndExportViewProps) {
     let content = '';
     let empCount = 0;
     try {
+      const csrfToken = await getCsrfToken();
       const res = await fetch('/api/compliance/efw2', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(csrfToken ? { 'X-CSRF-Token': csrfToken } : {}),
+        },
         body: JSON.stringify({
           org: data.org,
           employees: data.employees || [],

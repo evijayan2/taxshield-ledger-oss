@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
+import { getCsrfToken } from '../utils/csrf';
 
 export interface AuthUser {
   id: string;
@@ -161,9 +162,13 @@ export function AuthProvider({ children }: AuthProviderProps) {
     try {
       setLoading(true);
       setAuthError(null);
+      const csrfToken = await getCsrfToken();
       const res = await fetch('/api/auth/bootstrap/company', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(csrfToken ? { 'X-CSRF-Token': csrfToken } : {}),
+        },
         body: JSON.stringify(companyData),
       });
       const data = await res.json();
@@ -189,9 +194,13 @@ export function AuthProvider({ children }: AuthProviderProps) {
     try {
       setLoading(true);
       setAuthError(null);
+      const csrfToken = await getCsrfToken();
       const res = await fetch('/api/auth/bootstrap/owner', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(csrfToken ? { 'X-CSRF-Token': csrfToken } : {}),
+        },
         body: JSON.stringify(ownerData),
       });
       const data = await res.json();
@@ -213,9 +222,13 @@ export function AuthProvider({ children }: AuthProviderProps) {
     try {
       setLoading(true);
       setAuthError(null);
+      const csrfToken = await getCsrfToken();
       const res = await fetch('/api/auth/bootstrap', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(csrfToken ? { 'X-CSRF-Token': csrfToken } : {}),
+        },
         body: JSON.stringify(payload),
       });
       const data = await res.json();
@@ -237,9 +250,13 @@ export function AuthProvider({ children }: AuthProviderProps) {
     try {
       setLoading(true);
       setAuthError(null);
+      const csrfToken = await getCsrfToken();
       const res = await fetch('/api/auth/login', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(csrfToken ? { 'X-CSRF-Token': csrfToken } : {}),
+        },
         body: JSON.stringify({ email, password: pass }),
       });
       const data = await res.json();
@@ -259,9 +276,13 @@ export function AuthProvider({ children }: AuthProviderProps) {
   const resetPassword = async (email: string) => {
     try {
       setAuthError(null);
+      const csrfToken = await getCsrfToken();
       const res = await fetch('/api/auth/reset-request', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(csrfToken ? { 'X-CSRF-Token': csrfToken } : {}),
+        },
         body: JSON.stringify({ email }),
       });
       const data = await res.json();
@@ -277,9 +298,13 @@ export function AuthProvider({ children }: AuthProviderProps) {
   const confirmPasswordReset = async (token: string, newPassword: string, confirmPassword?: string) => {
     try {
       setAuthError(null);
+      const csrfToken = await getCsrfToken();
       const res = await fetch('/api/auth/reset-confirm', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(csrfToken ? { 'X-CSRF-Token': csrfToken } : {}),
+        },
         body: JSON.stringify({ token, newPassword, confirmPassword }),
       });
       const data = await res.json();
@@ -302,9 +327,13 @@ export function AuthProvider({ children }: AuthProviderProps) {
     try {
       setLoading(true);
       setAuthError(null);
+      const csrfToken = await getCsrfToken();
       const res = await fetch('/api/auth/accept-invite', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(csrfToken ? { 'X-CSRF-Token': csrfToken } : {}),
+        },
         body: JSON.stringify({ token, password, confirmPassword, displayName }),
       });
       const data = await res.json();
@@ -343,9 +372,13 @@ export function AuthProvider({ children }: AuthProviderProps) {
   const inviteEmployee = async (email: string, displayName?: string) => {
     try {
       setAuthError(null);
+      const csrfToken = await getCsrfToken();
       const res = await fetch('/api/auth/invite', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(csrfToken ? { 'X-CSRF-Token': csrfToken } : {}),
+        },
         body: JSON.stringify({ email, displayName }),
       });
       const data = await res.json();
@@ -361,9 +394,13 @@ export function AuthProvider({ children }: AuthProviderProps) {
   const triggerEmployeePasswordReset = async (email: string): Promise<{ success: boolean; message: string }> => {
     try {
       setAuthError(null);
+      const csrfToken = await getCsrfToken();
       const res = await fetch('/api/auth/trigger-staff-reset', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(csrfToken ? { 'X-CSRF-Token': csrfToken } : {}),
+        },
         body: JSON.stringify({ email }),
       });
       const data = await res.json();
@@ -382,9 +419,13 @@ export function AuthProvider({ children }: AuthProviderProps) {
   ): Promise<{ success: boolean; message: string; user?: AuthUser }> => {
     try {
       setAuthError(null);
+      const csrfToken = await getCsrfToken();
       const res = await fetch('/api/auth/update-credentials', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(csrfToken ? { 'X-CSRF-Token': csrfToken } : {}),
+        },
         body: JSON.stringify(payload),
       });
       const data = await res.json();
@@ -403,7 +444,11 @@ export function AuthProvider({ children }: AuthProviderProps) {
 
   const signOut = async () => {
     try {
-      await fetch('/api/auth/logout', { method: 'POST' });
+      const csrfToken = await getCsrfToken();
+      await fetch('/api/auth/logout', {
+        method: 'POST',
+        headers: csrfToken ? { 'X-CSRF-Token': csrfToken } : undefined,
+      });
     } catch (err) {
       console.error('Logout error:', err);
     } finally {

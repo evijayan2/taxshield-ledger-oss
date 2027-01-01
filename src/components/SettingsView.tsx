@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { getCsrfToken } from '../utils/csrf';
 import { 
   Settings, 
   Building2, 
@@ -98,9 +99,13 @@ export function SettingsView({
     setTestingMercury(true);
     setMercuryTestResult(null);
     try {
+      const csrfToken = await getCsrfToken();
       const res = await fetch('/api/mercury/test-connection', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(csrfToken ? { 'X-CSRF-Token': csrfToken } : {}),
+        },
         body: JSON.stringify({
           ...(orgForm.mercuryApiKey ? { apiKey: orgForm.mercuryApiKey } : {}),
           environment: orgForm.mercuryEnvironment || 'SANDBOX',

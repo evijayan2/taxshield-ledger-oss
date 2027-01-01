@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { getCsrfToken } from '../utils/csrf';
 import { useDialogA11y } from './SlideOverDrawer';
 import {
   X,
@@ -88,9 +89,13 @@ export const PackageSyncDrawer: React.FC<PackageSyncDrawerProps> = ({
     setSubmitting(true);
     setError(null);
     try {
+      const csrfToken = await getCsrfToken();
       const res = await fetch('/api/tax-packages/ingest', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(csrfToken ? { 'X-CSRF-Token': csrfToken } : {}),
+        },
         body: JSON.stringify({
           serverUrl,
           fileName: selectedPkg.fileName,
@@ -122,9 +127,13 @@ export const PackageSyncDrawer: React.FC<PackageSyncDrawerProps> = ({
     setError(null);
     setSuccessMsg(null);
     try {
+      const csrfToken = await getCsrfToken();
       const res = await fetch('/api/tax-packages/sync-all', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(csrfToken ? { 'X-CSRF-Token': csrfToken } : {}),
+        },
         body: JSON.stringify({
           serverUrl,
           activateImmediately,

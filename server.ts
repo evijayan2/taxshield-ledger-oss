@@ -286,7 +286,9 @@ export function createServerApp(): express.Express {
       "frame-ancestors 'none'",
       "img-src 'self' data: blob:",
       "font-src 'self' data: https://fonts.gstatic.com",
-      "style-src 'self' https://fonts.googleapis.com",
+      isProduction
+        ? "style-src 'self' https://fonts.googleapis.com"
+        : "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
       isProduction
         ? "script-src 'self' blob:"
         : "script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:",

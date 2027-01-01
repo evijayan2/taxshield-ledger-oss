@@ -1,4 +1,5 @@
 import { AllAppData } from './storage';
+import { getCsrfToken } from './csrf';
 
 export interface PostgresStatus {
   configured: boolean;
@@ -66,10 +67,12 @@ export async function fetchServerAppData(): Promise<{ source: 'postgres' | 'erro
 
 export async function saveServerAppData(data: AllAppData): Promise<{ success: boolean; error?: string }> {
   try {
+    const csrfToken = await getCsrfToken();
     const res = await fetch('/api/data', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
+        ...(csrfToken ? { 'X-CSRF-Token': csrfToken } : {}),
       },
       body: JSON.stringify(data),
     });
@@ -84,9 +87,13 @@ export async function saveServerAppData(data: AllAppData): Promise<{ success: bo
 
 export async function initPostgresDatabase(): Promise<{ success: boolean; message: string; tableCounts?: Record<string, number> }> {
   try {
+    const csrfToken = await getCsrfToken();
     const res = await fetch('/api/postgres/init', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        ...(csrfToken ? { 'X-CSRF-Token': csrfToken } : {}),
+      },
     });
     return await res.json();
   } catch (err: any) {

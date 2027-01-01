@@ -247,10 +247,18 @@ function verifyCsrfOrigin(req: Request, res: Response, next: NextFunction): void
     });
     return;
   }
-  // Double-submit token check: require X-CSRF-Token header for POST/PUT/PATCH/DELETE
+  // Double-submit token check: require X-CSRF-Token header matching csrf_token cookie
   if (STATE_MUTATING_METHODS.has(req.method)) {
-    const csrfToken = req.headers['x-csrf-token'];
-    if (!csrfToken || csrfToken.length < 10) {
+    const headerToken = req.headers['x-csrf-token'];
+    const cookieToken = req.cookies?.[CSRF_COOKIE_NAME];
+    if (
+      typeof headerToken !== 'string' ||
+      headerToken.length < 10 ||
+      typeof cookieToken !== 'string' ||
+      cookieToken.length < 10 ||
+      headerToken.length !== cookieToken.length ||
+      !crypto.timingSafeEqual(Buffer.from(headerToken), Buffer.from(cookieToken))
+    ) {
       res.status(403).json({
         success: false,
         error: 'CSRF token missing or invalid.',
@@ -258,6 +266,28 @@ function verifyCsrfOrigin(req: Request, res: Response, next: NextFunction): void
       return;
     }
   }
+  next();
+}
+
+const CSRF_COOKIE_NAME = 'csrf_token';
+
+function issueCsrfCookie(req: Request, res: Response): string {
+  const existing = req.cookies?.[CSRF_COOKIE_NAME];
+  if (typeof existing === 'string' && existing.length >= 10) {
+    return existing;
+  }
+  const token = crypto.randomBytes(32).toString('hex');
+  res.cookie(CSRF_COOKIE_NAME, token, {
+    httpOnly: false,
+    sameSite: 'lax',
+    secure: process.env.NODE_ENV === 'production',
+    path: '/',
+  });
+  return token;
+}
+
+function ensureCsrfCookie(req: Request, res: Response, next: NextFunction): void {
+  issueCsrfCookie(req, res);
   next();
 }
 
@@ -330,6 +360,11 @@ export function createServerApp(): express.Express {
   // Tight default JSON body limit for auth & standard routes
   app.use(express.json({ limit: '100kb', verify: captureRawBody }));
   app.use(cookieParser());
+  app.use(ensureCsrfCookie);
+  app.get('/api/csrf-token', (req, res) => {
+    const csrfToken = issueCsrfCookie(req, res);
+    res.json({ csrfToken });
+  });
   app.use(verifyCsrfOrigin);
 
   // Routers

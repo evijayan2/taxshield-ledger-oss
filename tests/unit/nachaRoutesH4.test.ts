@@ -157,7 +157,7 @@ describe('NACHA route H4 replacement rules', () => {
   it('voids the prior active batch when allowRetry is true', async () => {
     await seedPriorBatchAndRun('GENERATED');
 
-    const res = await postNachaBatch({ effectiveEntryDate: '2026-11-20', allowRetry: true });
+    const res = await postNachaBatch({ effectiveEntryDate: '2026-11-20', fileCreationDate: '2026-11-20', allowRetry: true });
     expect(res.status).toBe(200);
     expect(res.body.success).toBe(true);
 
@@ -170,7 +170,7 @@ describe('NACHA route H4 replacement rules', () => {
   it('rejects a replacement with 409 when the prior batch is settled', async () => {
     await seedPriorBatchAndRun('SETTLED');
 
-    const res = await postNachaBatch({ effectiveEntryDate: '2026-11-20', allowRetry: true });
+    const res = await postNachaBatch({ effectiveEntryDate: '2026-11-20', fileCreationDate: '2026-11-20', allowRetry: true });
     expect(res.status).toBe(409);
     expect(res.body.success).toBe(false);
     expect(res.body.error).toContain('settled ACH batch');

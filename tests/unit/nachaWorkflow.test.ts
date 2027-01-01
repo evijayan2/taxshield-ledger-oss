@@ -161,7 +161,7 @@ describe('NACHA Direct Deposit Workflow & AchBatch Persistence (Story 4)', () =>
       company as unknown as Company,
       payStubs as unknown as PayStub[],
       employees as unknown as Employee[],
-      { effectiveEntryDate: '2026-11-20', companyEntryDescription: 'PAYROLL' }
+      { effectiveEntryDate: '2026-11-20', fileCreationDate: '2026-11-20', companyEntryDescription: 'PAYROLL' }
     );
 
     expect(result.lineCount).toBe(10);
@@ -187,7 +187,7 @@ describe('NACHA Direct Deposit Workflow & AchBatch Persistence (Story 4)', () =>
       company as unknown as Company,
       payStubs as unknown as PayStub[],
       employees as unknown as Employee[],
-      { effectiveEntryDate: '2026-11-20', companyEntryDescription: 'PAYROLL' }
+      { effectiveEntryDate: '2026-11-20', fileCreationDate: '2026-11-20', companyEntryDescription: 'PAYROLL' }
     );
 
     const encryptedFile = encryptString(nachaResult.fileContent);
@@ -293,11 +293,13 @@ describe('NACHA Direct Deposit Workflow & AchBatch Persistence (Story 4)', () =>
 
     const normal = generatePayrollNachaBatch(company as unknown as Company, stubs, employees as unknown as Employee[], {
       effectiveEntryDate: '2026-11-20',
+      fileCreationDate: '2026-11-20',
     });
     expect(normal.updatedPayStubs.map((p) => p.payStubId)).toEqual(['stub-pending']);
 
     const replacement = generatePayrollNachaBatch(company as unknown as Company, stubs, employees as unknown as Employee[], {
       effectiveEntryDate: '2026-11-20',
+      fileCreationDate: '2026-11-20',
       includeProcessingStubs: true,
     });
     expect(replacement.updatedPayStubs.map((p) => p.payStubId)).toEqual(['stub-processing', 'stub-pending']);

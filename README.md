@@ -23,7 +23,7 @@
 
 `taxshield-ledger-oss` is part of the TaxShield Ledger workspace:
 
-- **`shared-core`**: Core ledger logic, payroll calculation engine, date resolver, OCR abstraction, and audit logging shared across runtime profiles.
+- **`taxshield-ledger-core`**: Core ledger logic, payroll calculation engine, date resolver, OCR abstraction, and audit logging shared across runtime profiles.
 - **`tax-rule-packaging-engine`**: Standalone service (`taxpack`) running on `http://localhost:3333` that validates, diffs, regression-tests, and cryptographically seals tax rule packages (`US-FED`, `PA-STATE`, `PA-LOCAL`, `NJ`, `NY`, `OH`, `DE`, `TX`, `FL`).
 - **`taxshield-ledger-oss`** *(this package)*: The single-company open-source edition.
 - **`taxshield-ledger-saas`**: The multi-company, multi-tenant commercial edition.

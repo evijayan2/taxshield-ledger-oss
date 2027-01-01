@@ -67,7 +67,7 @@ Rules for coding agents:
 - **Never develop directly on `main` or merge multiple unrelated epics into one branch.** Before starting any feature work, PRD epic, or architectural milestone, verify that you are on (or create and switch to) the dedicated branch for that epic.
 - **Branch naming convention:** Follow `feat/<epic-or-feature-name>` for features and `fix/<issue-name>` for bug fixes (e.g. `feat/multi-vector-deductions`, `feat/suta-experience-ratings`, `feat/payroll-tax-liability-ledger`, `feat/nacha-direct-deposit`, `feat/mobile-device-view-support`).
 - **Encapsulation of Epic Scope:** Each branch owns its full vertical slice: schema migrations, core domain logic, UI views/drawers, unit tests, integration tests, and documentation updates. Do not leak changes from future epics or unrelated initiatives into an active branch.
-- **Multi-Repository Synchronization:** Because this monorepo consists of multiple component repositories (`shared-core`, `taxshield-ledger-oss`, `taxshield-ledger-saas`, `tax-rule-packaging-engine`), whenever an epic spans multiple sub-packages, create the matching branch name across all affected repositories.
+- **Multi-Repository Synchronization:** Because this monorepo consists of multiple component repositories (`taxshield-ledger-core`, `taxshield-ledger-oss`, `taxshield-ledger-saas`, `tax-rule-packaging-engine`), whenever an epic spans multiple sub-packages, create the matching branch name across all affected repositories.
 - **Merge & Completion Gates:** An epic branch is only ready to merge when:
   1. All regression tests pass (`pnpm test:regression`).
   2. Full test suite passes (`pnpm test`) with zero failures.
@@ -132,7 +132,7 @@ This repo is intended to be public with outside contributors, most of whom will 
 
 - **Framework & Frontend:** React 19 + Vite + Tailwind CSS v4 (Single Page Application with slide-over drawers and dual light/dark theme support)
 - **Backend / API:** Node.js + Express (`server.ts`, `server/`, `api/`)
-- **Shared Core:** `shared-core/` (core financial ledger, payroll engine, date resolver, OCR engine, and audit logging)
+- **Shared Core:** `taxshield-ledger-core/` (core financial ledger, payroll engine, date resolver, OCR engine, and audit logging)
 - **Tax Packaging Engine:** `tax-rule-packaging-engine/` (TaxPack distribution server on `http://localhost:3333`, CLI, sealed tax rule packages)
 - **Test tooling:** Vitest for unit, regression (`pnpm test:regression`), and integration tests
 - **Database:** PostgreSQL

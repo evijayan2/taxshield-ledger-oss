@@ -8,12 +8,11 @@ export default defineConfig(({ mode }) => {
   const isTest = mode === 'test' || Boolean(process.env.VITEST);
 
   const sharedCoreCandidates = [
-    path.resolve(__dirname, '../shared-core'),
-    path.resolve(__dirname, './shared-core'),
+    path.resolve(__dirname, '../taxshield-ledger-core'),
   ];
   const sharedCoreDir =
     sharedCoreCandidates.find((dir) => fs.existsSync(path.resolve(dir, 'src/index.ts'))) ||
-    path.resolve(__dirname, '../shared-core');
+    path.resolve(__dirname, '../taxshield-ledger-core');
 
   const aliases: Record<string, string> = {
     '@': path.resolve(__dirname, '.'),

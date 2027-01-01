@@ -109,18 +109,14 @@ function linkSharedCoreNodeModules(rootDir, location, fileExists, symlinkSync) {
  * @param {(target: string, p: string, type?: string) => void} symlinkSync
  */
 function linkSharedCoreAlias(rootDir, coreLocation, fileExists, symlinkSync) {
-  const aliasCandidates = [
-    path.resolve(rootDir, '..', 'shared-core'),
-    path.resolve(rootDir, 'shared-core'),
-  ];
-  for (const aliasPath of aliasCandidates) {
-    try {
-      if (!fileExists(aliasPath)) {
-        symlinkSync(coreLocation, aliasPath, 'junction');
-      }
-    } catch {
-      // Best-effort; may already exist
+  const aliasPath = path.resolve(rootDir, '..', 'taxshield-ledger-core');
+  if (path.resolve(coreLocation) === aliasPath) return;
+  try {
+    if (!fileExists(aliasPath)) {
+      symlinkSync(coreLocation, aliasPath, 'junction');
     }
+  } catch {
+    // Best-effort; may already exist
   }
 }
 

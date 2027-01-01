@@ -15,82 +15,85 @@
     transition: background-color 0.2s ease, color 0.2s ease;
   }
 
+  table,
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+
   .dark body,
   :where(.dark, .dark *) body {
-    background-color: #0b0f19;
-    color: #f3f4f6;
+    background-color: #09090b;
+    color: #f4f4f5;
   }
 }
 
-/* Glassmorphism & Surface Utilities - Dual Light & Dark Mode Support */
+/* Surface Utilities - Dual Light & Dark Mode Support */
 .glass-panel {
-  background: rgba(255, 255, 255, 0.95);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  border: 1px solid rgba(226, 232, 240, 0.9);
-  box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.05);
-  color: #0f172a;
+  background: #ffffff;
+  border: 1px solid #e4e4e7;
+  box-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.04);
+  color: #09090b;
 }
 
 .dark .glass-panel,
 :where(.dark, .dark *) .glass-panel {
-  background: rgba(15, 23, 42, 0.85);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  box-shadow: 0 4px 20px 0 rgba(0, 0, 0, 0.4);
-  color: #f8fafc;
+  background: #111113;
+  border: 1px solid #27272a;
+  box-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.3);
+  color: #f4f4f5;
 }
 
 .glass-card {
   background: #ffffff;
-  border: 1px solid #e2e8f0;
-  transition: border-color 0.2s ease, box-shadow 0.2s ease;
-  color: #0f172a;
+  border: 1px solid #e4e4e7;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  color: #09090b;
 }
 
 .glass-card:hover {
-  border-color: rgba(16, 185, 129, 0.4);
-  box-shadow: 0 4px 12px -2px rgba(16, 185, 129, 0.08);
+  border-color: #d4d4d8;
+  box-shadow: 0 2px 6px -1px rgba(0, 0, 0, 0.05);
 }
 
 .dark .glass-card,
 :where(.dark, .dark *) .glass-card {
-  background: #0f172a;
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  color: #f8fafc;
+  background: #111113;
+  border: 1px solid #27272a;
+  color: #f4f4f5;
 }
 
 .dark .glass-card:hover,
 :where(.dark, .dark *) .glass-card:hover {
-  border-color: rgba(16, 185, 129, 0.3);
-  box-shadow: 0 4px 16px -4px rgba(0, 0, 0, 0.5);
+  border-color: #3f3f46;
+  box-shadow: 0 2px 8px -2px rgba(0, 0, 0, 0.4);
 }
 
 .glass-input {
   background: #ffffff;
-  border: 1px solid #cbd5e1;
-  color: #0f172a;
-  transition: all 0.2s ease;
+  border: 1px solid #d4d4d8;
+  color: #09090b;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .glass-input:focus {
   outline: none;
   border-color: #059669;
-  box-shadow: 0 0 0 3px rgba(5, 150, 105, 0.15);
+  box-shadow: 0 0 0 2px rgba(5, 150, 105, 0.15);
   background: #ffffff;
 }
 
 .dark .glass-input,
 :where(.dark, .dark *) .glass-input {
-  background: rgba(15, 23, 42, 0.8);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  color: #f9fafb;
+  background: #09090b;
+  border: 1px solid #27272a;
+  color: #f4f4f5;
 }
 
 .dark .glass-input:focus,
 :where(.dark, .dark *) .glass-input:focus {
   border-color: #10b981;
-  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.2);
-  background: rgba(15, 23, 42, 0.95);
+  box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.18);
+  background: #09090b;
 }
 
 /* Custom Scrollbars */

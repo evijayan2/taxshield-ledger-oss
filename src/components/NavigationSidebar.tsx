@@ -23,7 +23,13 @@ import {
   Briefcase,
   ArrowRightLeft,
   Search,
-  X
+  X,
+  Home,
+  History,
+  BookOpen,
+  ClipboardCheck,
+  TrendingUp,
+  Wallet
 } from 'lucide-react';
 import { Organization, TaxYear } from '../types';
 import { isFutureYear } from '../utils/taxEngine';
@@ -72,51 +78,51 @@ export const OWNER_HUBS: NavHubConfig[] = [
     hubId: 'OVERVIEW',
     category: 'Overview',
     items: [
-      { id: 'DASHBOARD', label: 'Dashboard', shortLabel: 'Overview', icon: LayoutDashboard },
-      { id: 'AUDIT_READINESS', label: 'Audit Defense & Readiness', shortLabel: 'Audit Score', icon: ShieldCheck },
-      { id: 'TAX_SIMULATOR', label: 'Tax Impact Simulator', shortLabel: 'Simulator', icon: Calculator },
+      { id: 'DASHBOARD', label: 'Dashboard', shortLabel: 'Dashboard', icon: LayoutDashboard },
+      { id: 'AUDIT_READINESS', label: 'Audit Readiness', shortLabel: 'Readiness', icon: ClipboardCheck },
+      { id: 'TAX_SIMULATOR', label: 'Tax Estimator', shortLabel: 'Estimator', icon: TrendingUp },
     ]
   },
   {
     hubId: 'BOOKKEEPING',
     category: 'Bookkeeping',
     items: [
-      { id: 'EXPENSES', label: 'Expenses & Receipts', shortLabel: 'Expenses', icon: Receipt },
-      { id: 'INVOICING', label: 'Invoices & Payments', shortLabel: 'Invoices', icon: CreditCard },
-      { id: 'RECONCILIATION', label: 'Bank Reconciliation', shortLabel: 'Recon', icon: ArrowRightLeft },
-      { id: 'MILEAGE', label: 'Mileage & Travel', shortLabel: 'Mileage', icon: Car },
-      { id: 'ASSETS', label: 'Asset Depreciation', shortLabel: 'Depreciation', icon: Building2 },
-      { id: 'HOME_OFFICE', label: 'Home Office Deduction', shortLabel: 'Home Office', icon: Receipt },
+      { id: 'EXPENSES', label: 'Expenses', shortLabel: 'Expenses', icon: Receipt },
+      { id: 'INVOICING', label: 'Invoices', shortLabel: 'Invoices', icon: CreditCard },
+      { id: 'RECONCILIATION', label: 'Reconciliation', shortLabel: 'Recon', icon: ArrowRightLeft },
+      { id: 'MILEAGE', label: 'Mileage', shortLabel: 'Mileage', icon: Car },
+      { id: 'ASSETS', label: 'Assets', shortLabel: 'Assets', icon: Building2 },
+      { id: 'HOME_OFFICE', label: 'Home Office', shortLabel: 'Home Office', icon: Home },
     ]
   },
   {
     hubId: 'PAYROLL',
-    category: 'Workforce & Payroll',
+    category: 'Payroll',
     items: [
-      { id: 'PAYROLL', label: 'Assisted Payroll Engine', shortLabel: 'Run Payroll', icon: Calculator },
-      { id: 'STAFF', label: 'Staff & Onboarding', shortLabel: 'Staff', icon: Users },
-      { id: 'CONTRACTORS', label: 'Contractor 1099 Hub', shortLabel: '1099 Hub', icon: Briefcase },
-      { id: 'TIMESHEETS', label: 'Timesheets Ledger', shortLabel: 'Timesheets', icon: Clock },
-      { id: 'EMPLOYEE_PTO', label: 'PTO & Leave Approvals', shortLabel: 'PTO & Leave', icon: CalendarDays },
-      { id: 'PAYROLL_CALENDAR', label: 'Payroll Calendar', shortLabel: 'Calendar', icon: Calendar },
+      { id: 'PAYROLL', label: 'Run Payroll', shortLabel: 'Payroll', icon: Wallet },
+      { id: 'STAFF', label: 'Team', shortLabel: 'Team', icon: Users },
+      { id: 'CONTRACTORS', label: 'Contractors', shortLabel: 'Contractors', icon: Briefcase },
+      { id: 'TIMESHEETS', label: 'Timesheets', shortLabel: 'Timesheets', icon: Clock },
+      { id: 'EMPLOYEE_PTO', label: 'Time Off', shortLabel: 'Time Off', icon: CalendarDays },
+      { id: 'PAYROLL_CALENDAR', label: 'Pay Schedule', shortLabel: 'Schedule', icon: Calendar },
     ]
   },
   {
     hubId: 'TAX_COMPLIANCE',
-    category: 'Tax & Compliance',
+    category: 'Tax',
     items: [
-      { id: 'COMPLIANCE', label: 'Compliance Calendar', shortLabel: 'Compliance', icon: FileText },
-      { id: 'TAX_COVERAGE', label: 'Tax Rule Coverage', shortLabel: 'Rule Coverage', icon: ShieldCheck },
-      { id: 'TAX_RULES', label: 'Tax Rules Engine', shortLabel: 'Rule Engine', icon: Scale },
-      { id: 'EXPORT', label: 'Accountant Export', shortLabel: 'Export', icon: Download },
-      { id: 'AUDIT_LOGS', label: 'Audit Trail Inspector', shortLabel: 'Audit Trail', icon: ShieldCheck },
+      { id: 'COMPLIANCE', label: 'Filings & Deadlines', shortLabel: 'Filings', icon: FileText },
+      { id: 'TAX_COVERAGE', label: 'Jurisdictions', shortLabel: 'Coverage', icon: BookOpen },
+      { id: 'TAX_RULES', label: 'Tax Rules', shortLabel: 'Rules', icon: Scale },
+      { id: 'EXPORT', label: 'Exports', shortLabel: 'Exports', icon: Download },
+      { id: 'AUDIT_LOGS', label: 'Audit Log', shortLabel: 'Audit Log', icon: History },
     ]
   },
   {
     hubId: 'SETTINGS',
     category: 'Settings',
     items: [
-      { id: 'SETTINGS', label: 'Company Profile & Setup', shortLabel: 'Company Profile', icon: Settings },
+      { id: 'SETTINGS', label: 'Company', shortLabel: 'Company', icon: Settings },
     ]
   }
 ];
@@ -124,14 +130,14 @@ export const OWNER_HUBS: NavHubConfig[] = [
 export const EMPLOYEE_HUBS: NavHubConfig[] = [
   {
     hubId: 'EMPLOYEE_PORTAL',
-    category: 'Employee Portal',
+    category: 'My Portal',
     items: [
-      { id: 'MY_DOCUMENTS', label: 'My Paystubs & W-2s', shortLabel: 'Paystubs & W-2s', icon: FileText },
-      { id: 'TIMESHEETS', label: 'My Timesheets', shortLabel: 'Timesheets', icon: Clock },
-      { id: 'EMPLOYEE_REIMBURSEMENTS', label: 'Expense & Mileage Claims', shortLabel: 'Claims', icon: Receipt },
-      { id: 'EMPLOYEE_PTO', label: 'Time-Off & PTO Requests', shortLabel: 'Time Off', icon: CalendarDays },
-      { id: 'PAYROLL_CALENDAR', label: 'Payroll Calendar', shortLabel: 'Calendar', icon: Calendar },
-      { id: 'EMPLOYEE_PROFILE', label: 'My Profile & Direct Deposit', shortLabel: 'Profile', icon: User },
+      { id: 'MY_DOCUMENTS', label: 'Paystubs & W-2s', shortLabel: 'Documents', icon: FileText },
+      { id: 'TIMESHEETS', label: 'Timesheets', shortLabel: 'Timesheets', icon: Clock },
+      { id: 'EMPLOYEE_REIMBURSEMENTS', label: 'Reimbursements', shortLabel: 'Claims', icon: Receipt },
+      { id: 'EMPLOYEE_PTO', label: 'Time Off', shortLabel: 'Time Off', icon: CalendarDays },
+      { id: 'PAYROLL_CALENDAR', label: 'Pay Schedule', shortLabel: 'Schedule', icon: Calendar },
+      { id: 'EMPLOYEE_PROFILE', label: 'Profile', shortLabel: 'Profile', icon: User },
     ]
   }
 ];

@@ -27,7 +27,7 @@ The whole engineering & product leadership crew is around the table:
 
 📋 **John:** *(leaning forward, tapping a pen)* I'm obsessed with the "Verify Your Provider" wedge. S-Corp owners are terrified of switching payroll mid-year because of messy YTD cutovers. But if we tell them: *"Don't cancel Gusto yet. Just drag and drop your payroll register CSV into TaxShield, and we'll show you whether your local PA Act 32 PSD taxes or FICA caps were miscalculated"*—that is pure gold. It's a risk-free Trojan horse.
 
-💻 **Amelia:** *(cracking knuckles)* Look, the GTM pitch is great, John, but can we talk about the code? I looked at the proposals. The universal NACHA PPD direct deposit generator? Pure 94-character fixed-width string serialization, blocking factor of 10, batch control hashes, line padded with 9s. We already have the TXP generator working in `txpGenerator.ts`. I can knock out the NACHA batch exporter in `shared-core` by Tuesday. 
+💻 **Amelia:** *(cracking knuckles)* Look, the GTM pitch is great, John, but can we talk about the code? I looked at the proposals. The universal NACHA PPD direct deposit generator? Pure 94-character fixed-width string serialization, blocking factor of 10, batch control hashes, line padded with 9s. We already have the TXP generator working in `txpGenerator.ts`. I can knock out the NACHA batch exporter in `taxshield-ledger-core` by Tuesday. 
 
 🏗️ **Winston:** *(clearing his throat, adjusting his glasses)* Not so fast, Amelia. The NACHA file is downstream. Look at what ChatGPT and Grok pointed out: our single biggest architectural missing link isn't the file generator—it's the **`PayrollTaxLiability` ledger**. Right now, when a payroll run executes, taxes are just line items on a pay stub. We don't have a first-class table recording *who is owed what, by what due date, to which agency, and what transaction settled it*. If we don't decouple calculation from liability from payment, our audit trail turns to mush the second an amended return or partial payment happens.
 
@@ -41,7 +41,7 @@ Keep it in our glass panel styling, dual light/dark mode, zero confusion.
 
 📋 **John:** Exactly. We make self-service feel like a concierge service without taking on the $5M licensing nightmare of holding customer escrow. 
 
-🏗️ **Winston:** So the question for the room—and for our project lead right here—is where we strike the first hammer. Do we lock down the **Prisma schema migration** (`PayrollTaxLiability`, `BenefitPlan`, `CompanyTaxSetting`) first, or do we start with the **deduction calculation engine** in `shared-core`?
+🏗️ **Winston:** So the question for the room—and for our project lead right here—is where we strike the first hammer. Do we lock down the **Prisma schema migration** (`PayrollTaxLiability`, `BenefitPlan`, `CompanyTaxSetting`) first, or do we start with the **deduction calculation engine** in `taxshield-ledger-core`?
 
 ---
 

@@ -15,10 +15,12 @@ function listMigrations(dir: string): string[] {
     .sort();
 }
 
+const normalizeEol = (text: string): string => text.replace(/\r\n/g, '\n');
+
 describe('Prisma schema and migration drift check', () => {
   it('keeps core and OSS schema.prisma files identical', () => {
-    const ossSchema = fs.readFileSync(path.join(ossPrisma, 'schema.prisma'), 'utf8');
-    const coreSchema = fs.readFileSync(path.join(corePrisma, 'schema.prisma'), 'utf8');
+    const ossSchema = normalizeEol(fs.readFileSync(path.join(ossPrisma, 'schema.prisma'), 'utf8'));
+    const coreSchema = normalizeEol(fs.readFileSync(path.join(corePrisma, 'schema.prisma'), 'utf8'));
     expect(coreSchema).toBe(ossSchema);
   });
 
@@ -28,8 +30,8 @@ describe('Prisma schema and migration drift check', () => {
     expect(coreMigrations).toEqual(ossMigrations);
 
     for (const name of ossMigrations) {
-      const ossSql = fs.readFileSync(path.join(ossPrisma, 'migrations', name, 'migration.sql'), 'utf8');
-      const coreSql = fs.readFileSync(path.join(corePrisma, 'migrations', name, 'migration.sql'), 'utf8');
+      const ossSql = normalizeEol(fs.readFileSync(path.join(ossPrisma, 'migrations', name, 'migration.sql'), 'utf8'));
+      const coreSql = normalizeEol(fs.readFileSync(path.join(corePrisma, 'migrations', name, 'migration.sql'), 'utf8'));
       expect(coreSql, `migration ${name} drifted`).toBe(ossSql);
     }
   });
